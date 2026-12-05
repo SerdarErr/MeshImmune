@@ -1,4 +1,4 @@
-import type { Alert, AlertKind, LatLng, Member } from '../core/protocol';
+import type { Alert, AlertKind, DiseaseKey, LatLng, Member } from '../core/protocol';
 
 export type NetStatus = 'connecting' | 'online' | 'offline';
 
@@ -14,6 +14,6 @@ export interface Network {
   start(handlers: NetHandlers, id: string, pos: LatLng, radiusKm: number): void;
   update(pos: LatLng, radiusKm: number): void;
   /** Returns false when the report could not be sent (offline). */
-  report(kind: AlertKind, symptoms: number): boolean;
+  report(kind: AlertKind, symptoms: number, disease?: DiseaseKey): boolean;
   stop(): void;
 }

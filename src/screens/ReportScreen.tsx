@@ -2,19 +2,46 @@ import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { severityFromMask, SYMPTOMS, symptomsToMask } from '../core/protocol';
+import { DISEASES, severityOf, SYMPTOMS, symptomsToMask, type DiseaseKey } from '../core/protocol';
 import { useApp, type ReportResult } from '../state/AppContext';
 import { Button } from '../ui/Button';
 import { Icon } from '../ui/Icon';
 import { colors, fonts, radius, severityColor, space, type } from '../theme';
 
+/** Diseases shown before "show more": the most common ones. */
+const COMMON_COUNT = 8;
+
 export function ReportScreen() {
   const { t, report, cooldownMin } = useApp();
   const insets = useSafeAreaInsets();
   const [picked, setPicked] = useState<string[]>([]);
+  const [disease, setDisease] = useState<DiseaseKey | null>(null);
+  /** Symptoms filled in by the chosen disease, so switching disease can take them back out. */
+  const [autoPicked, setAutoPicked] = useState<string[]>([]);
+  const [showAll, setShowAll] = useState(false);
   const mask = symptomsToMask(picked);
-  const severity = severityFromMask(mask);
+  const severity = severityOf(mask, disease ?? undefined);
   const meterColor = severityColor[severity];
+  const canSend = mask !== 0 || disease !== null;
+
+  const visibleDiseases = showAll ? DISEASES : DISEASES.slice(0, COMMON_COUNT);
+  const hiddenCount = DISEASES.length - COMMON_COUNT;
+
+  const pickDisease = (key: DiseaseKey | null) => {
+    Haptics.selectionAsync().catch(() => undefined);
+    const manual = picked.filter((k) => !autoPicked.includes(k));
+    const typical: string[] = key ? [...(DISEASES.find((d) => d.key === key)?.symptoms ?? [])] : [];
+    const added = typical.filter((k) => !manual.includes(k));
+    setDisease(key);
+    setPicked([...manual, ...added]);
+    setAutoPicked(added);
+  };
+
+  const reset = () => {
+    setPicked([]);
+    setAutoPicked([]);
+    setDisease(null);
+  };
 
   const toggle = (key: string) => {
     Haptics.selectionAsync().catch(() => undefined);
@@ -32,10 +59,10 @@ export function ReportScreen() {
       {
         text: t('common.share'),
         onPress: async () => {
-          const r = await report('alert', mask);
+          const r = await report('alert', mask, disease ?? undefined);
           if (r !== 'ok') return explain(r);
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-          setPicked([]);
+          reset();
           Alert.alert(t('report.sent.title'), t('report.sent.body'));
         },
       },
@@ -54,6 +81,36 @@ export function ReportScreen() {
       <Text style={styles.title} accessibilityRole="header">{t('report.title')}</Text>
       <Text style={styles.lead}>{t('report.lead')}</Text>
 
+      <View style={styles.block}>
+        <Text style={styles.section} accessibilityRole="header">{t('report.disease')}</Text>
+        <Text style={styles.hint}>{t('report.diseaseHint')}</Text>
+        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={t('report.disease')}>
+          {[null, ...visibleDiseases.map((d) => d.key)].map((key) => {
+            const on = disease === key;
+            return (
+              <Pressable
+                key={key ?? 'unknown'}
+                onPress={() => pickDisease(key)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on }}
+                style={[styles.chip, on && styles.chipOn, key === null && !on && styles.chipQuiet]}
+              >
+                <Text style={[styles.chipText, on && styles.chipTextOn]}>{t(key ? `disease.${key}` : 'disease.unknown')}</Text>
+              </Pressable>
+            );
+          })}
+          <Pressable
+            onPress={() => setShowAll((v) => !v)}
+            accessibilityRole="button"
+            style={styles.more}
+            hitSlop={8}
+          >
+            <Text style={styles.moreText}>{showAll ? t('report.showLess') : t('report.showMore', { n: hiddenCount })}</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <Text style={[styles.section, styles.sectionGap]} accessibilityRole="header">{t('report.symptoms')}</Text>
       <View style={styles.grid}>
         {SYMPTOMS.map((s) => {
           const on = picked.includes(s.key);
@@ -89,7 +146,7 @@ export function ReportScreen() {
       <Button
         label={locked ? t('report.cooldown', { min: cooldownMin }) : t('report.send')}
         variant="danger"
-        disabled={mask === 0 || locked}
+        disabled={!canSend || locked}
         onPress={send}
       />
       <Button label={t('report.recovered')} variant="quiet" disabled={locked} onPress={recovered} />
@@ -103,6 +160,18 @@ const styles = StyleSheet.create({
   wrap: { paddingHorizontal: space(6), paddingBottom: 140, gap: space(4) },
   title: { ...type.h1, color: colors.ink },
   lead: { ...type.body, color: colors.inkSoft },
+  block: { gap: space(2), marginTop: space(2) },
+  section: { ...type.h3, color: colors.ink },
+  sectionGap: { marginTop: space(3), marginBottom: -space(1) },
+  hint: { ...type.small, color: colors.inkSoft },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2), marginTop: space(1) },
+  chip: { minHeight: 40, borderRadius: radius.pill, backgroundColor: colors.surface, paddingHorizontal: space(4), justifyContent: 'center' },
+  chipOn: { backgroundColor: colors.ink },
+  chipQuiet: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.line },
+  chipText: { fontFamily: fonts.bodyMedium, fontSize: 15, color: colors.ink },
+  chipTextOn: { fontFamily: fonts.bodySemi, color: colors.white },
+  more: { minHeight: 40, justifyContent: 'center', paddingHorizontal: space(2) },
+  moreText: { fontFamily: fonts.bodySemi, fontSize: 15, color: colors.hema },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2), marginTop: space(1) },
   tile: {
     width: '48.8%',

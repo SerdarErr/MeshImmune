@@ -138,3 +138,15 @@ test('end to end over a real WebSocket', async () => {
   server.close();
   server.closeAllConnections?.();
 });
+
+test('a named disease travels with the alert and sets its minimum severity', () => {
+  const relay = new Relay();
+  const a = client('1.1.1.1');
+  const b = client('2.2.2.2');
+  relay.handle(a.conn, hello('aaaaaaaa'));
+  relay.handle(b.conn, hello('bbbbbbbb'));
+  relay.handle(a.conn, JSON.stringify({ t: 'report', kind: 'alert', symptoms: 0, disease: 'meningitis' }));
+  const got = b.of('alert')[0].alert;
+  assert.equal(got.disease, 'meningitis');
+  assert.equal(got.severity, 3);
+});

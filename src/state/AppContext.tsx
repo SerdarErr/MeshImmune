@@ -6,7 +6,7 @@ import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import { getLocales } from 'expo-localization';
 import { snapToGrid } from '../core/geo';
-import { maskToSymptoms, REPORT_COOLDOWN_MS, ALERT_TTL_MS, type Alert, type AlertKind, type LatLng, type Member } from '../core/protocol';
+import { maskToSymptoms, REPORT_COOLDOWN_MS, ALERT_TTL_MS, type Alert, type AlertKind, type DiseaseKey, type LatLng, type Member } from '../core/protocol';
 import { assess } from '../core/risk';
 import { isLang, translator, type Lang, type Translate } from '../i18n';
 import { DemoNetwork } from '../net/DemoNetwork';
@@ -47,7 +47,7 @@ interface AppState extends Settings {
   status: NetStatus;
   members: Member[];
   alerts: StoredAlert[];
-  report(kind: AlertKind, symptoms: number): Promise<ReportResult>;
+  report(kind: AlertKind, symptoms: number, disease?: DiseaseKey): Promise<ReportResult>;
   cooldownMin: number;
   clearHistory(): void;
   lastAlertAt: number;
@@ -167,7 +167,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       content: {
         title: tr('notif.title', { level: tr(`level.${a.level}`) }),
         body: tr('notif.body', {
-          symptoms: maskToSymptoms(alert.symptoms).map((k) => tr(`sym.${k}`)).join(', '),
+          symptoms: [
+            ...(alert.disease ? [tr(`disease.${alert.disease}`)] : []),
+            ...maskToSymptoms(alert.symptoms).map((k) => tr(`sym.${k}`)),
+          ].join(', '),
           distance: formatDistance(a.distanceKm, tr),
         }),
       },
@@ -203,9 +206,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [position, settings.radiusKm]);
 
   const report = useCallback(
-    async (kind: AlertKind, symptoms: number): Promise<ReportResult> => {
+    async (kind: AlertKind, symptoms: number, disease?: DiseaseKey): Promise<ReportResult> => {
       if (Date.now() - lastReport < REPORT_COOLDOWN_MS) return 'limited';
-      if (!net.current?.report(kind, symptoms)) return 'offline';
+      if (!net.current?.report(kind, symptoms, disease)) return 'offline';
       const at = Date.now();
       setLastReport(at);
       AsyncStorage.setItem(KEYS.lastReport, String(at)).catch(() => undefined);

@@ -1,5 +1,5 @@
 import { offset, snapToGrid } from '../core/geo';
-import { severityFromMask, SYMPTOMS, type AlertKind, type LatLng, type Member } from '../core/protocol';
+import { DISEASES, severityOf, symptomsToMask, SYMPTOMS, type AlertKind, type DiseaseKey, type LatLng, type Member } from '../core/protocol';
 import type { NetHandlers, Network } from './types';
 
 /**
@@ -56,15 +56,24 @@ export class DemoNetwork implements Network {
   private fakeAlert(minutesAgo: number): void {
     if (!this.h || this.people.length === 0) return;
     const who = this.people[Math.floor(Math.random() * this.people.length)];
+    // Half of the simulated reports name a disease (from the common ones), half only list symptoms.
+    let disease: DiseaseKey | undefined;
     let mask = 0;
-    for (let i = 0; i < SYMPTOMS.length - 1; i++) if (Math.random() < 0.22) mask |= 1 << i;
-    if (!mask) mask = 1 << Math.floor(Math.random() * 4);
-    const severity = severityFromMask(mask);
+    if (Math.random() < 0.5) {
+      const d = DISEASES[Math.floor(Math.random() * 8)];
+      disease = d.key;
+      mask = symptomsToMask(d.symptoms);
+    } else {
+      for (let i = 0; i < SYMPTOMS.length; i++) if (SYMPTOMS[i].key !== 'diagnosed' && Math.random() < 0.22) mask |= 1 << i;
+      if (!mask) mask = 1 << Math.floor(Math.random() * 4);
+    }
+    const severity = severityOf(mask, disease);
     who.severity = severity;
     this.h.onAlert({
       id: Math.random().toString(16).slice(2, 18),
       kind: 'alert',
       symptoms: mask,
+      ...(disease ? { disease } : {}),
       severity,
       ...snapToGrid(who),
       createdAt: Date.now() - minutesAgo * 60_000,
@@ -80,7 +89,7 @@ export class DemoNetwork implements Network {
     this.emitNearby();
   }
 
-  report(_kind: AlertKind, _symptoms: number): boolean {
+  report(_kind: AlertKind, _symptoms: number, _disease?: DiseaseKey): boolean {
     return true;
   }
 

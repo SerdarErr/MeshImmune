@@ -32,9 +32,56 @@ export const SYMPTOMS = [
   { key: 'muscle', weight: 1 },
   { key: 'chills', weight: 1 },
   { key: 'diagnosed', weight: 6 },
+  { key: 'eyes', weight: 1 },
 ] as const;
 export type SymptomKey = (typeof SYMPTOMS)[number]['key'];
 const ALL_SYMPTOMS_MASK = (1 << SYMPTOMS.length) - 1;
+
+/** How a disease mainly passes from person to person; drives the advice people get. */
+export type Route = 'air' | 'droplet' | 'contact' | 'water';
+
+interface DiseaseInfo {
+  key: string;
+  route: Route | null;
+  /** A vaccine is widely available. */
+  vaccine: boolean;
+  /** Minimum severity a report of this disease carries (1..3). */
+  severity: number;
+  /** Typical symptoms, pre-selected when the disease is picked. */
+  symptoms: readonly SymptomKey[];
+}
+
+/**
+ * Common contagious diseases that spread between people, most frequent first.
+ * Keys are part of the wire protocol: never rename, only append.
+ */
+export const DISEASES = [
+  { key: 'covid', route: 'air', vaccine: true, severity: 2, symptoms: ['fever', 'cough', 'fatigue', 'smell'] },
+  { key: 'flu', route: 'droplet', vaccine: true, severity: 2, symptoms: ['fever', 'cough', 'muscle', 'fatigue', 'chills', 'headache'] },
+  { key: 'cold', route: 'droplet', vaccine: false, severity: 1, symptoms: ['throat', 'cough', 'headache'] },
+  { key: 'norovirus', route: 'water', vaccine: false, severity: 2, symptoms: ['vomiting', 'diarrhea', 'fever'] },
+  { key: 'strep', route: 'droplet', vaccine: false, severity: 1, symptoms: ['throat', 'fever', 'headache'] },
+  { key: 'rsv', route: 'droplet', vaccine: true, severity: 1, symptoms: ['cough', 'fever', 'breath'] },
+  { key: 'chickenpox', route: 'air', vaccine: true, severity: 2, symptoms: ['rash', 'fever', 'fatigue'] },
+  { key: 'measles', route: 'air', vaccine: true, severity: 3, symptoms: ['fever', 'rash', 'cough', 'eyes'] },
+  { key: 'pinkeye', route: 'contact', vaccine: false, severity: 1, symptoms: ['eyes'] },
+  { key: 'hfmd', route: 'contact', vaccine: false, severity: 1, symptoms: ['fever', 'rash', 'throat'] },
+  { key: 'pertussis', route: 'droplet', vaccine: true, severity: 2, symptoms: ['cough', 'vomiting', 'fatigue'] },
+  { key: 'mumps', route: 'droplet', vaccine: true, severity: 2, symptoms: ['fever', 'headache', 'muscle', 'fatigue'] },
+  { key: 'rubella', route: 'droplet', vaccine: true, severity: 2, symptoms: ['rash', 'fever', 'eyes'] },
+  { key: 'scabies', route: 'contact', vaccine: false, severity: 1, symptoms: ['rash'] },
+  { key: 'hepa', route: 'water', vaccine: true, severity: 2, symptoms: ['fatigue', 'vomiting', 'fever'] },
+  { key: 'tb', route: 'air', vaccine: true, severity: 3, symptoms: ['cough', 'fever', 'fatigue', 'breath'] },
+  { key: 'meningitis', route: 'droplet', vaccine: true, severity: 3, symptoms: ['fever', 'headache', 'vomiting'] },
+  { key: 'mpox', route: 'contact', vaccine: true, severity: 2, symptoms: ['rash', 'fever', 'muscle'] },
+  { key: 'cholera', route: 'water', vaccine: true, severity: 3, symptoms: ['diarrhea', 'vomiting'] },
+  { key: 'other', route: null, vaccine: false, severity: 1, symptoms: [] },
+] as const satisfies readonly DiseaseInfo[];
+export type DiseaseKey = (typeof DISEASES)[number]['key'];
+
+export function diseaseInfo(key: string | undefined): DiseaseInfo | undefined {
+  return DISEASES.find((d) => d.key === key);
+}
 
 export type AlertKind = 'alert' | 'clear';
 
@@ -42,6 +89,8 @@ export interface Alert {
   id: string;
   kind: AlertKind;
   symptoms: number;
+  /** Set when the reporter knows what they have. */
+  disease?: DiseaseKey;
   /** 0 none, 1 mild, 2 moderate, 3 severe */
   severity: number;
   /** Approximate position (snapped to a grid), never the exact location. */
@@ -61,7 +110,7 @@ export interface Member {
 export type ClientMessage =
   | { t: 'hello'; v: number; id: string; pos: LatLng; radiusKm: number }
   | { t: 'pos'; pos: LatLng; radiusKm: number }
-  | { t: 'report'; kind: AlertKind; symptoms: number };
+  | { t: 'report'; kind: AlertKind; symptoms: number; disease?: DiseaseKey };
 
 export type ServerMessage =
   | { t: 'welcome'; serverTime: number }
@@ -80,6 +129,11 @@ export function symptomsToMask(keys: readonly string[]): number {
 
 export function maskToSymptoms(mask: number): SymptomKey[] {
   return SYMPTOMS.filter((_, i) => (mask & (1 << i)) !== 0).map((s) => s.key);
+}
+
+/** Severity of a report: the symptoms' score, but never below what the disease implies. */
+export function severityOf(mask: number, disease?: string): number {
+  return Math.max(severityFromMask(mask), diseaseInfo(disease)?.severity ?? 0);
 }
 
 /** 0 = none, 1 = mild, 2 = moderate, 3 = severe. */
@@ -120,8 +174,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     case 'report':
       if (m.kind !== 'alert' && m.kind !== 'clear') return null;
       if (!Number.isInteger(m.symptoms) || m.symptoms < 0 || (m.symptoms & ~ALL_SYMPTOMS_MASK) !== 0) return null;
-      if (m.kind === 'alert' && m.symptoms === 0) return null;
-      return { t: 'report', kind: m.kind, symptoms: m.kind === 'clear' ? 0 : m.symptoms };
+      if (m.disease !== undefined && !diseaseInfo(m.disease)) return null;
+      if (m.kind === 'clear') return { t: 'report', kind: 'clear', symptoms: 0 };
+      if (m.symptoms === 0 && m.disease === undefined) return null;
+      return { t: 'report', kind: 'alert', symptoms: m.symptoms, ...(m.disease ? { disease: m.disease } : {}) };
     default:
       return null;
   }

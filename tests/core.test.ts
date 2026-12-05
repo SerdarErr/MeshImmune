@@ -59,3 +59,27 @@ test('risk depends on severity, distance and age', () => {
   assert.equal(worstLevel(['low', 'high']), 'high');
   assert.equal(worstLevel([]), null);
 });
+
+test('diseases: validation, severity floor and advice', async () => {
+  const { DISEASES, severityOf } = await import('../src/core/protocol.ts');
+  const keys = DISEASES.map((d) => d.key);
+  assert.equal(new Set(keys).size, keys.length, 'disease keys are unique');
+  for (const d of DISEASES) for (const s of d.symptoms) assert.ok(maskToSymptoms(symptomsToMask([s])).includes(s), `${d.key}: ${s}`);
+
+  const report = (x: object) => parseClientMessage(JSON.stringify({ t: 'report', kind: 'alert', ...x }));
+  assert.deepEqual(report({ symptoms: 0, disease: 'measles' }), { t: 'report', kind: 'alert', symptoms: 0, disease: 'measles' });
+  assert.equal(report({ symptoms: 1, disease: 'ebola-x' }), null, 'unknown disease is rejected');
+  assert.equal(report({ symptoms: 0 }), null, 'nothing reported is rejected');
+
+  assert.equal(severityOf(symptomsToMask(['eyes']), 'measles'), 3, 'disease raises severity');
+  assert.equal(severityOf(symptomsToMask(['fever', 'breath', 'cough'])), 3);
+  assert.equal(severityOf(symptomsToMask(['fever', 'breath', 'cough']), 'cold'), 3, 'disease never lowers it');
+
+  const now = Date.now();
+  const a = (disease: string, mask: number) =>
+    assess({ id: 'x', kind: 'alert', symptoms: mask, severity: 2, disease: disease as any, ...istanbul, createdAt: now }, istanbul, now).advice;
+  assert.ok(a('measles', 1).includes('advice.air') && a('measles', 1).includes('advice.vaccine'));
+  const noro = a('norovirus', symptomsToMask(['diarrhea']));
+  assert.ok(noro.includes('advice.water') && !noro.includes('advice.gut'), 'no duplicate stomach advice');
+  assert.ok(!a('scabies', 1).includes('advice.vaccine'));
+});

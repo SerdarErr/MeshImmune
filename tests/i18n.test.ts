@@ -6,7 +6,7 @@ import { es } from '../src/i18n/es.ts';
 import { de } from '../src/i18n/de.ts';
 import { fr } from '../src/i18n/fr.ts';
 import { pt } from '../src/i18n/pt.ts';
-import { SYMPTOMS } from '../src/core/protocol.ts';
+import { DISEASES, SYMPTOMS } from '../src/core/protocol.ts';
 
 const others = { tr, es, de, fr, pt };
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -29,4 +29,9 @@ test('every translation keeps the same placeholders and is not empty', () => {
 
 test('every symptom has a label', () => {
   for (const s of SYMPTOMS) assert.ok(`sym.${s.key}` in en, `missing sym.${s.key}`);
+});
+
+test('every disease has a label', () => {
+  for (const d of DISEASES) assert.ok(`disease.${d.key}` in en, `missing disease.${d.key}`);
+  assert.ok('disease.unknown' in en);
 });

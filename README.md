@@ -6,7 +6,8 @@
 
 ## What it does
 
-- **Report in two taps.** Pick your symptoms and share them anonymously. The app estimates severity as you pick.
+- **Report in two taps.** If you know what you have, pick it from 19 common contagious diseases (COVID-19, flu, norovirus, measles, chickenpox, TB and more) and its typical symptoms are filled in. Otherwise, just pick symptoms. The app estimates severity as you go.
+- **Advice that fits the disease.** Alerts tell people how it spreads (air, coughs and sneezes, touch, or food and water) and whether a vaccine exists.
 - **Get warned nearby.** Everyone within the area they chose (1, 3, 10 or 25 km) gets a push notification and a vibration, rated low, medium or high risk.
 - **See your area on a map.** People around you appear as dots. Anyone who reported symptoms in the last 24 hours shows in the colour of their risk, and your area is drawn as a ring around you.
 - **Live "immune field".** The home screen shows your surroundings as a living cell. Its membrane breathes, takes on the colour of your current risk, and ripples once when a new alert arrives.
@@ -82,7 +83,7 @@ JSON messages over a WebSocket, defined and validated in [`src/core/protocol.ts`
 |---|---|---|
 | app → relay | `hello { v, id, pos, radiusKm }` | Join with a random ID and blurred position |
 | app → relay | `pos { pos, radiusKm }` | Moved or changed area |
-| app → relay | `report { kind: "alert" \| "clear", symptoms }` | Share symptoms (bitmask) or recovery |
+| app → relay | `report { kind: "alert" \| "clear", symptoms, disease? }` | Share symptoms (bitmask), optionally a disease key, or recovery |
 | relay → app | `welcome { serverTime }` | Connected |
 | relay → app | `nearby { members[] }` | Blurred positions of people in your area |
 | relay → app | `alert { alert }` | A report inside your area |
@@ -93,7 +94,7 @@ JSON messages over a WebSocket, defined and validated in [`src/core/protocol.ts`
 ```
 App.tsx                     fonts, onboarding gate, tab shell
 src/core/                   platform-independent logic, shared with the server
-  protocol.ts               messages, symptoms, severity, validation
+  protocol.ts               messages, symptoms, diseases, severity, validation
   geo.ts                    distance, 200 m grid blurring, circle geometry
   risk.ts                   risk level and advice from severity, distance, age
 src/net/                    RelayClient (WebSocket, auto-reconnect) and DemoNetwork
@@ -117,13 +118,14 @@ Maps use [MapLibre](https://maplibre.org/) with free [OpenFreeMap](https://openf
 npm test
 ```
 
-13 tests cover severity and validation, geo blurring, risk scoring, radius-based delivery, rate limits, 24-hour expiry, a real WebSocket round trip against the relay, and the completeness of all six translations.
+16 tests cover severity and validation, diseases and their advice, geo blurring, risk scoring, radius-based delivery, rate limits, 24-hour expiry, a real WebSocket round trip against the relay, and the completeness of all six translations.
 
 ## Known limitations
 
 - The relay is a single process with in-memory state. Running several instances needs a shared store (for example Redis pub/sub).
 - Alerts arrive while the app is open or in the foreground. Background delivery needs a push service (FCM / APNs), which is on the roadmap.
 - Reports are self-declared. A signed "verified by a health provider" report is planned.
+- The disease list covers infections that pass between people. Mosquito-borne diseases such as dengue or malaria are not included yet.
 - People in the same 200 m cell appear at the same point on the map. This is intentional.
 
 ## Roadmap

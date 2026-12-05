@@ -1,5 +1,5 @@
 import { distanceKm } from './geo.ts';
-import { maskToSymptoms, type Alert, type LatLng } from './protocol.ts';
+import { diseaseInfo, maskToSymptoms, type Alert, type LatLng } from './protocol.ts';
 
 export type RiskLevel = 'low' | 'medium' | 'high';
 
@@ -12,7 +12,12 @@ export type AdviceKey =
   | 'advice.breath'
   | 'advice.gut'
   | 'advice.verified'
-  | 'advice.recovered';
+  | 'advice.recovered'
+  | 'advice.air'
+  | 'advice.droplet'
+  | 'advice.contact'
+  | 'advice.water'
+  | 'advice.vaccine';
 
 export interface Assessment {
   level: RiskLevel;
@@ -39,8 +44,11 @@ export function assess(alert: Alert, me: LatLng | null, now: number): Assessment
   const symptoms = maskToSymptoms(alert.symptoms);
   const advice: AdviceKey[] =
     level === 'high' ? ['advice.mask', 'advice.watch'] : level === 'medium' ? ['advice.hygiene'] : ['advice.general'];
+  const disease = diseaseInfo(alert.disease);
+  if (disease?.route) advice.push(`advice.${disease.route}`);
   if (symptoms.includes('breath')) advice.push('advice.breath');
-  if (symptoms.includes('diarrhea') || symptoms.includes('vomiting')) advice.push('advice.gut');
+  if ((symptoms.includes('diarrhea') || symptoms.includes('vomiting')) && disease?.route !== 'water') advice.push('advice.gut');
+  if (disease?.vaccine) advice.push('advice.vaccine');
   if (symptoms.includes('diagnosed')) advice.push('advice.verified');
 
   return { level, distanceKm: km, ageMin, advice };

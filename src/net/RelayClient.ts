@@ -1,4 +1,4 @@
-import { parseServerMessage, PROTOCOL_VERSION, type AlertKind, type ClientMessage, type LatLng } from '../core/protocol';
+import { parseServerMessage, PROTOCOL_VERSION, type AlertKind, type ClientMessage, type DiseaseKey, type LatLng } from '../core/protocol';
 import type { NetHandlers, Network } from './types';
 
 /** Talks to a MeshImmune relay over WebSocket and reconnects with backoff. */
@@ -76,8 +76,8 @@ export class RelayClient implements Network {
     this.send({ t: 'pos', pos, radiusKm });
   }
 
-  report(kind: AlertKind, symptoms: number): boolean {
-    return this.send({ t: 'report', kind, symptoms });
+  report(kind: AlertKind, symptoms: number, disease?: DiseaseKey): boolean {
+    return this.send({ t: 'report', kind, symptoms, ...(disease ? { disease } : {}) });
   }
 
   stop(): void {
