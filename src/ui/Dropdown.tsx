@@ -83,9 +83,12 @@ export function Dropdown<V extends string | null>({ label, options, value, onCha
                   onPress={() => choose(o.value)}
                   accessibilityRole="menuitem"
                   accessibilityState={{ selected: on }}
-                  style={({ pressed }) => [styles.option, (on || pressed) && styles.optionOn]}
+                  style={({ pressed }) => [styles.option, pressed && styles.optionPressed, on && styles.optionOn]}
                 >
-                  <Text style={[styles.optionText, on && styles.optionTextOn]}>{o.label}</Text>
+                  <View style={styles.optionLabel}>
+                    {on && <View style={styles.dot} />}
+                    <Text style={[styles.optionText, on && styles.optionTextOn]}>{o.label}</Text>
+                  </View>
                   {on && <Icon name="check" size={20} color={colors.hema} />}
                 </Pressable>
               );
@@ -142,7 +145,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  optionOn: { backgroundColor: colors.hemaSoft },
+  optionPressed: { backgroundColor: colors.glass },
+  optionOn: { backgroundColor: colors.picked },
+  optionLabel: { flexDirection: 'row', alignItems: 'center', flex: 1 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.hema, marginRight: space(2) },
   optionText: { ...type.body, color: colors.ink, flex: 1 },
-  optionTextOn: { fontFamily: fonts.bodySemi, color: colors.hema },
+  optionTextOn: { fontFamily: fonts.bodySemi },
 });

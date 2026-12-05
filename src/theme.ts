@@ -7,6 +7,8 @@ export const colors = {
   glass: '#F2F1F6',
   surface: '#FFFFFF',
   sunken: '#E8E6F0',
+  /** Selected row in a list: one step darker than glass. */
+  picked: '#ECEAF3',
   ink: '#1B1530',
   inkSoft: '#5D5874',
   line: '#DAD7E4',
