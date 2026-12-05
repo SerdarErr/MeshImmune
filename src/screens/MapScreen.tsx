@@ -14,8 +14,12 @@ import { colors, fonts, radius, severityColor, space, tones, type } from '../the
 /** Free, keyless vector tiles (OpenStreetMap data). Swap for your own style URL if needed. */
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
 
-/** Zoom that fits a circle of `km` radius on a phone screen. */
-const zoomFor = (km: number) => 14.6 - Math.log2(km);
+/**
+ * Zoom at which a circle of `km` radius spans `px` screen points.
+ * MapLibre uses 512 px tiles: metres per point = 40 075 016 * cos(lat) / (512 * 2^zoom).
+ */
+const zoomFor = (km: number, lat: number, px = 165) =>
+  Math.log2((40_075_016 * Math.cos((lat * Math.PI) / 180) * px) / (512 * km * 1000));
 
 export function MapScreen() {
   const { t, position, members, alerts, radiusKm, setRadius, locationOn, demoActive: demo } = useApp();
@@ -23,7 +27,7 @@ export function MapScreen() {
   const camera = useRef<CameraRef>(null);
 
   useEffect(() => {
-    if (position) camera.current?.easeTo({ center: [position.lng, position.lat], zoom: zoomFor(radiusKm), duration: 700 });
+    if (position) camera.current?.easeTo({ center: [position.lng, position.lat], zoom: zoomFor(radiusKm, position.lat), duration: 700 });
   }, [radiusKm, position]);
 
   const area = useMemo(
@@ -70,7 +74,7 @@ export function MapScreen() {
     <View style={styles.root}>
       {position ? (
         <MapView style={StyleSheet.absoluteFill} mapStyle={MAP_STYLE} logo={false} compass={false} attributionPosition={{ bottom: 120, left: 12 }}>
-          <Camera ref={camera} initialViewState={{ center: [position.lng, position.lat], zoom: zoomFor(radiusKm) }} />
+          <Camera ref={camera} initialViewState={{ center: [position.lng, position.lat], zoom: zoomFor(radiusKm, position.lat) }} />
 
           {area && (
             <GeoJSONSource id="area" data={area}>
@@ -123,7 +127,7 @@ export function MapScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t('map.you')}
-          onPress={() => camera.current?.easeTo({ center: [position.lng, position.lat], zoom: zoomFor(radiusKm), duration: 600 })}
+          onPress={() => camera.current?.easeTo({ center: [position.lng, position.lat], zoom: zoomFor(radiusKm, position.lat), duration: 600 })}
           style={[styles.locate, { top: insets.top + 84 }]}
         >
           <Icon name="locate" color={colors.hema} />
