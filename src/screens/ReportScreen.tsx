@@ -5,11 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DISEASES, severityOf, SYMPTOMS, symptomsToMask, type DiseaseKey } from '../core/protocol';
 import { useApp, type ReportResult } from '../state/AppContext';
 import { Button } from '../ui/Button';
+import { Dropdown } from '../ui/Dropdown';
 import { Icon } from '../ui/Icon';
 import { colors, fonts, radius, severityColor, space, type } from '../theme';
-
-/** Diseases shown before "show more": the most common ones. */
-const COMMON_COUNT = 8;
 
 export function ReportScreen() {
   const { t, report, cooldownMin } = useApp();
@@ -18,17 +16,12 @@ export function ReportScreen() {
   const [disease, setDisease] = useState<DiseaseKey | null>(null);
   /** Symptoms filled in by the chosen disease, so switching disease can take them back out. */
   const [autoPicked, setAutoPicked] = useState<string[]>([]);
-  const [showAll, setShowAll] = useState(false);
   const mask = symptomsToMask(picked);
   const severity = severityOf(mask, disease ?? undefined);
   const meterColor = severityColor[severity];
   const canSend = mask !== 0 || disease !== null;
 
-  const visibleDiseases = showAll ? DISEASES : DISEASES.slice(0, COMMON_COUNT);
-  const hiddenCount = DISEASES.length - COMMON_COUNT;
-
   const pickDisease = (key: DiseaseKey | null) => {
-    Haptics.selectionAsync().catch(() => undefined);
     const manual = picked.filter((k) => !autoPicked.includes(k));
     const typical: string[] = key ? [...(DISEASES.find((d) => d.key === key)?.symptoms ?? [])] : [];
     const added = typical.filter((k) => !manual.includes(k));
@@ -84,30 +77,16 @@ export function ReportScreen() {
       <View style={styles.block}>
         <Text style={styles.section} accessibilityRole="header">{t('report.disease')}</Text>
         <Text style={styles.hint}>{t('report.diseaseHint')}</Text>
-        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={t('report.disease')}>
-          {[null, ...visibleDiseases.map((d) => d.key)].map((key) => {
-            const on = disease === key;
-            return (
-              <Pressable
-                key={key ?? 'unknown'}
-                onPress={() => pickDisease(key)}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: on }}
-                style={[styles.chip, on && styles.chipOn, key === null && !on && styles.chipQuiet]}
-              >
-                <Text style={[styles.chipText, on && styles.chipTextOn]}>{t(key ? `disease.${key}` : 'disease.unknown')}</Text>
-              </Pressable>
-            );
-          })}
-          <Pressable
-            onPress={() => setShowAll((v) => !v)}
-            accessibilityRole="button"
-            style={styles.more}
-            hitSlop={8}
-          >
-            <Text style={styles.moreText}>{showAll ? t('report.showLess') : t('report.showMore', { n: hiddenCount })}</Text>
-          </Pressable>
-        </View>
+        <Dropdown<DiseaseKey | null>
+          label={t('report.disease')}
+          searchPlaceholder={t('report.diseaseSearch')}
+          value={disease}
+          onChange={pickDisease}
+          options={[
+            { value: null, label: t('disease.unknown') },
+            ...DISEASES.map((d) => ({ value: d.key, label: t(`disease.${d.key}`) })),
+          ]}
+        />
       </View>
 
       <Text style={[styles.section, styles.sectionGap]} accessibilityRole="header">{t('report.symptoms')}</Text>
@@ -164,14 +143,6 @@ const styles = StyleSheet.create({
   section: { ...type.h3, color: colors.ink },
   sectionGap: { marginTop: space(3), marginBottom: -space(1) },
   hint: { ...type.small, color: colors.inkSoft },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2), marginTop: space(1) },
-  chip: { minHeight: 40, borderRadius: radius.pill, backgroundColor: colors.surface, paddingHorizontal: space(4), justifyContent: 'center' },
-  chipOn: { backgroundColor: colors.ink },
-  chipQuiet: { backgroundColor: 'transparent', borderWidth: 1.5, borderColor: colors.line },
-  chipText: { fontFamily: fonts.bodyMedium, fontSize: 15, color: colors.ink },
-  chipTextOn: { fontFamily: fonts.bodySemi, color: colors.white },
-  more: { minHeight: 40, justifyContent: 'center', paddingHorizontal: space(2) },
-  moreText: { fontFamily: fonts.bodySemi, fontSize: 15, color: colors.hema },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2), marginTop: space(1) },
   tile: {
     width: '48.8%',

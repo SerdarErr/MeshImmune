@@ -1,7 +1,7 @@
 import React from 'react';
 import Svg, { Circle, Path } from 'react-native-svg';
 
-export type IconName = 'home' | 'map' | 'report' | 'alerts' | 'settings' | 'locate' | 'check';
+export type IconName = 'home' | 'map' | 'report' | 'alerts' | 'settings' | 'locate' | 'check' | 'chevron';
 
 /** Small hand-drawn icon set, 24 px grid, 1.8 px strokes. */
 export function Icon({ name, size = 24, color }: { name: IconName; size?: number; color: string }) {
@@ -43,6 +43,7 @@ export function Icon({ name, size = 24, color }: { name: IconName; size?: number
         </>
       )}
       {name === 'check' && <Path d="M5 12.5 10 17l9-10" {...s} />}
+      {name === 'chevron' && <Path d="m6 9.5 6 6 6-6" {...s} />}
     </Svg>
   );
 }

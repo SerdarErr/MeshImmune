@@ -6,7 +6,7 @@
 
 ## What it does
 
-- **Report in two taps.** If you know what you have, pick it from 19 common contagious diseases (COVID-19, flu, norovirus, measles, chickenpox, TB and more) and its typical symptoms are filled in. Otherwise, just pick symptoms. The app estimates severity as you go.
+- **Report in two taps.** If you know what you have, pick it from a searchable dropdown of 19 common contagious diseases (COVID-19, flu, norovirus, measles, chickenpox, TB and more) and its typical symptoms are filled in. Otherwise, just pick symptoms. The app estimates severity as you go.
 - **Advice that fits the disease.** Alerts tell people how it spreads (air, coughs and sneezes, touch, or food and water) and whether a vaccine exists.
 - **Get warned nearby.** Everyone within the area they chose (1, 3, 10 or 25 km) gets a push notification and a vibration, rated low, medium or high risk.
 - **See your area on a map.** People around you appear as dots. Anyone who reported symptoms in the last 24 hours shows in the colour of their risk, and your area is drawn as a ring around you.
