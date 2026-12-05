@@ -1,141 +1,61 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  decode,
-  encode,
-  fromBase64,
   maskToSymptoms,
-  MsgType,
+  parseClientMessage,
+  PROTOCOL_VERSION,
   severityFromMask,
   symptomsToMask,
-  toBase64,
-  type MeshMessage,
+  type Alert,
 } from '../src/core/protocol.ts';
-import { MeshNode, type AlertEvent, type Transport } from '../src/core/mesh.ts';
-import { estimateDistance } from '../src/core/risk.ts';
+import { circlePolygon, distanceKm, offset, snapToGrid } from '../src/core/geo.ts';
+import { assess, worstLevel } from '../src/core/risk.ts';
 
-let seed = 1;
-const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0);
-
-/** In-memory radio: each node hears its neighbours' broadcasts. */
-class FakeRadio {
-  private nodes = new Map<string, (b: Uint8Array, rssi: number) => void>();
-  private links = new Map<string, Set<string>>();
-  link(a: string, b: string) {
-    for (const [x, y] of [[a, b], [b, a]]) {
-      if (!this.links.has(x)) this.links.set(x, new Set());
-      this.links.get(x)!.add(y);
-    }
-  }
-  transport(name: string): Transport {
-    return {
-      start: async (cb) => void this.nodes.set(name, cb),
-      stop: async () => void this.nodes.delete(name),
-      broadcast: async (bytes) => {
-        for (const peer of this.links.get(name) ?? []) this.nodes.get(peer)?.(bytes, -60);
-      },
-    };
-  }
-}
-
-const sample: MeshMessage = {
-  version: 1,
-  type: MsgType.Alert,
-  ttl: 4,
-  id: 0xdeadbeef,
-  origin: 0x12345678,
-  severity: 2,
-  symptoms: symptomsToMask(['fever', 'cough']),
-  createdMin: 29_000_000,
-};
-
-test('frame round-trips through encode/decode and base64', () => {
-  const bytes = encode(sample);
-  assert.equal(bytes.length, 18);
-  assert.deepEqual(decode(fromBase64(toBase64(bytes))), sample);
-});
-
-test('decode rejects garbage and unknown versions', () => {
-  assert.equal(decode(new Uint8Array(5)), null);
-  const bad = encode(sample);
-  bad[0] = 9;
-  assert.equal(decode(bad), null);
-});
+const istanbul = { lat: 41.0082, lng: 28.9784 };
 
 test('symptom masks and severity', () => {
   const mask = symptomsToMask(['fever', 'breath']);
-  assert.deepEqual(maskToSymptoms(mask).map((s) => s.key), ['fever', 'breath']);
+  assert.deepEqual(maskToSymptoms(mask), ['fever', 'breath']);
   assert.equal(severityFromMask(0), 0);
   assert.equal(severityFromMask(symptomsToMask(['fatigue'])), 1);
   assert.equal(severityFromMask(mask), 2);
   assert.equal(severityFromMask(symptomsToMask(['fever', 'breath', 'cough'])), 3);
 });
 
-test('distance estimate is monotonic', () => {
-  assert.ok(estimateDistance(-50) < estimateDistance(-70));
+test('client messages are strictly validated', () => {
+  const hello = { t: 'hello', v: PROTOCOL_VERSION, id: 'abcdef0123456789', pos: istanbul, radiusKm: 3 };
+  assert.deepEqual(parseClientMessage(JSON.stringify(hello)), hello);
+  assert.equal(parseClientMessage(JSON.stringify({ ...hello, radiusKm: 500 })), null);
+  assert.equal(parseClientMessage(JSON.stringify({ ...hello, id: '<script>' })), null);
+  assert.equal(parseClientMessage(JSON.stringify({ ...hello, pos: { lat: 200, lng: 0 } })), null);
+  assert.equal(parseClientMessage(JSON.stringify({ t: 'report', kind: 'alert', symptoms: 0 })), null);
+  assert.equal(parseClientMessage(JSON.stringify({ t: 'report', kind: 'alert', symptoms: 1 << 20 })), null);
+  assert.equal(parseClientMessage('not json'), null);
+  assert.equal(parseClientMessage('x'.repeat(5000)), null);
 });
 
-test('alert spreads over the mesh, loses a hop each time and stops at ttl', async () => {
-  // Chain: a - b - c - d - e - f   (maxTtl 4 => reaches 4 hops from a: b,c,d,e)
-  const radio = new FakeRadio();
-  const names = ['a', 'b', 'c', 'd', 'e', 'f'];
-  for (let i = 0; i < names.length - 1; i++) radio.link(names[i], names[i + 1]);
-  const got: Record<string, AlertEvent[]> = {};
-  const nodes = names.map((n) => {
-    got[n] = [];
-    return new MeshNode({ transport: radio.transport(n), random, onAlert: (e) => got[n].push(e) });
+test('geo helpers', () => {
+  const p = offset(istanbul, 2, 90);
+  assert.ok(Math.abs(distanceKm(istanbul, p) - 2) < 0.01);
+  const a = snapToGrid(istanbul);
+  const b = snapToGrid({ lat: istanbul.lat + 0.0001, lng: istanbul.lng + 0.0001 });
+  assert.deepEqual(a, b, 'nearby points share one grid cell');
+  assert.ok(distanceKm(istanbul, a) < 0.2);
+  const ring = circlePolygon(istanbul, 1, 36);
+  assert.equal(ring.length, 37);
+  assert.deepEqual(ring[0], ring[36]);
+});
+
+test('risk depends on severity, distance and age', () => {
+  const now = Date.now();
+  const alert = (sev: number, km: number, ageMin = 0, mask = 1): Alert => ({
+    id: 'x', kind: 'alert', symptoms: mask, severity: sev, ...offset(istanbul, km, 0), createdAt: now - ageMin * 60_000,
   });
-  for (const node of nodes) await node.start();
-
-  await nodes[0].report(symptomsToMask(['fever', 'breath']));
-
-  assert.equal(got.a.length, 0, 'reporter does not alert itself');
-  assert.equal(got.b.length, 1);
-  assert.equal(got.b[0].exposure.hops, 0);
-  assert.equal(got.c[0].exposure.hops, 1);
-  assert.equal(got.e.length, 1);
-  assert.equal(got.f.length, 0, 'ttl exhausted');
-  assert.equal(got.b[0].exposure.level, 'high');
-});
-
-test('duplicates in a loop are delivered once', async () => {
-  const radio = new FakeRadio();
-  radio.link('a', 'b');
-  radio.link('b', 'c');
-  radio.link('c', 'a');
-  const counts: Record<string, number> = { a: 0, b: 0, c: 0 };
-  const nodes = ['a', 'b', 'c'].map(
-    (n) => new MeshNode({ transport: radio.transport(n), random, onAlert: () => counts[n]++ }),
-  );
-  for (const node of nodes) await node.start();
-  await nodes[0].report(symptomsToMask(['cough']));
-  assert.deepEqual(counts, { a: 0, b: 1, c: 1 });
-});
-
-test('reports are rate limited and stale alerts are ignored', async () => {
-  let now = 29_000_000 * 60_000;
-  const radio = new FakeRadio();
-  radio.link('a', 'b');
-  let alerts = 0;
-  const a = new MeshNode({ transport: radio.transport('a'), random, now: () => now });
-  const b = new MeshNode({ transport: radio.transport('b'), random, now: () => now, onAlert: () => alerts++ });
-  await a.start();
-  await b.start();
-  assert.ok(await a.report(1));
-  assert.equal(await a.report(1), null);
-  now += 31 * 60_000;
-  assert.ok(await a.report(1));
-  assert.equal(alerts, 2);
-
-  const old = encode({ ...sample, id: 42, createdMin: Math.floor(now / 60_000) - 25 * 60 });
-  assert.equal(await b.receive(old, -60), null);
-});
-
-test('ephemeral id rotates', () => {
-  let now = 0;
-  const node = new MeshNode({ transport: new FakeRadio().transport('x'), random, now: () => now });
-  const first = node.ephemeralId();
-  assert.equal(node.ephemeralId(), first);
-  now += 16 * 60_000;
-  assert.notEqual(node.ephemeralId(), first);
+  assert.equal(assess(alert(3, 0.1), istanbul, now).level, 'high');
+  assert.equal(assess(alert(2, 0.8), istanbul, now).level, 'medium');
+  assert.equal(assess(alert(1, 8), istanbul, now).level, 'low');
+  assert.ok(assess(alert(3, 0.1, 0, symptomsToMask(['breath'])), istanbul, now).advice.includes('advice.breath'));
+  assert.equal(assess({ ...alert(0, 0.1), kind: 'clear' }, istanbul, now).level, 'low');
+  assert.equal(worstLevel(['low', 'high']), 'high');
+  assert.equal(worstLevel([]), null);
 });

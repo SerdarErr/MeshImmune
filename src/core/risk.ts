@@ -1,63 +1,54 @@
-import { maskToSymptoms, type MeshMessage, MsgType } from './protocol.ts';
+import { distanceKm } from './geo.ts';
+import { maskToSymptoms, type Alert, type LatLng } from './protocol.ts';
 
 export type RiskLevel = 'low' | 'medium' | 'high';
 
-export interface Exposure {
+/** Advice is returned as i18n keys so the UI can show it in any language. */
+export type AdviceKey =
+  | 'advice.mask'
+  | 'advice.watch'
+  | 'advice.hygiene'
+  | 'advice.general'
+  | 'advice.breath'
+  | 'advice.gut'
+  | 'advice.verified'
+  | 'advice.recovered';
+
+export interface Assessment {
   level: RiskLevel;
-  /** Hops between the reporter and us; 0 means we heard the reporter directly. */
-  hops: number;
-  /** Rough distance estimate in metres, only meaningful when hops === 0. */
-  distanceM: number | null;
+  distanceKm: number;
   ageMin: number;
-  advice: string[];
+  advice: AdviceKey[];
 }
 
-/**
- * Log-distance path loss model. txPower is the expected RSSI at 1 m;
- * n ~2 in open air, ~3 indoors. Phones vary a lot, so this is only a hint.
- */
-export function estimateDistance(rssi: number, txPower = -59, n = 2.5): number {
-  const d = Math.pow(10, (txPower - rssi) / (10 * n));
-  return Math.round(d * 10) / 10;
-}
+export function assess(alert: Alert, me: LatLng | null, now: number): Assessment {
+  const km = me ? distanceKm(me, alert) : Infinity;
+  const ageMin = Math.max(0, Math.round((now - alert.createdAt) / 60_000));
 
-export function assessExposure(
-  msg: MeshMessage,
-  rssi: number | null,
-  maxTtl: number,
-  nowMin: number,
-): Exposure {
-  const hops = Math.max(0, maxTtl - msg.ttl);
-  const distanceM = hops === 0 && rssi !== null ? estimateDistance(rssi) : null;
-  const ageMin = Math.max(0, nowMin - msg.createdMin);
+  if (alert.kind === 'clear') return { level: 'low', distanceKm: km, ageMin, advice: ['advice.recovered'] };
 
-  if (msg.type === MsgType.AllClear) {
-    return { level: 'low', hops, distanceM, ageMin, advice: ['Bu kişi iyileştiğini bildirdi.'] };
-  }
-
-  // Score: severity (0..3) + proximity bonus - hop penalty.
-  let score = msg.severity * 2;
-  if (hops === 0) score += distanceM !== null && distanceM <= 2 ? 3 : 2;
-  else score -= hops - 1;
+  // Severity counts most, then proximity, then freshness.
+  let score = alert.severity * 2;
+  if (km <= 0.3) score += 3;
+  else if (km <= 1) score += 2;
+  else if (km <= 5) score += 1;
+  else score -= 1;
   if (ageMin > 6 * 60) score -= 1;
 
   const level: RiskLevel = score >= 7 ? 'high' : score >= 4 ? 'medium' : 'low';
-  const symptoms = maskToSymptoms(msg.symptoms).map((s) => s.key);
-  const advice: string[] = [];
+  const symptoms = maskToSymptoms(alert.symptoms);
+  const advice: AdviceKey[] =
+    level === 'high' ? ['advice.mask', 'advice.watch'] : level === 'medium' ? ['advice.hygiene'] : ['advice.general'];
+  if (symptoms.includes('breath')) advice.push('advice.breath');
+  if (symptoms.includes('diarrhea') || symptoms.includes('vomiting')) advice.push('advice.gut');
+  if (symptoms.includes('diagnosed')) advice.push('advice.verified');
 
-  if (level === 'high') {
-    advice.push('Maske tak ve kalabalık ortamlardan uzaklaş.');
-    advice.push('Önümüzdeki günlerde belirtilerini takip et.');
-  } else if (level === 'medium') {
-    advice.push('Ellerini yıka, kapalı alanları havalandır.');
-  } else {
-    advice.push('Bölgede belirti bildirildi; genel hijyen önlemlerine dikkat et.');
-  }
-  if (symptoms.includes('breath')) advice.push('Nefes darlığı bildirildi: yaşlı ve kronik hastalardan uzak dur.');
-  if (symptoms.includes('diarrhea') || symptoms.includes('vomiting')) {
-    advice.push('Mide-bağırsak belirtileri: ortak yüzeyleri dezenfekte et.');
-  }
-  if (symptoms.includes('diagnosed')) advice.push('Bildirim bir testle doğrulanmış.');
+  return { level, distanceKm: km, ageMin, advice };
+}
 
-  return { level, hops, distanceM, ageMin, advice };
+/** Worst level among a set of assessments, or null when there are none. */
+export function worstLevel(levels: RiskLevel[]): RiskLevel | null {
+  if (levels.includes('high')) return 'high';
+  if (levels.includes('medium')) return 'medium';
+  return levels.length ? 'low' : null;
 }

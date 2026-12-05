@@ -11,6 +11,7 @@ ios/
 *.mobileprovision
 *.keystore
 .env*
+!.env.example
 npm-debug.*
 yarn-error.*
 .DS_Store

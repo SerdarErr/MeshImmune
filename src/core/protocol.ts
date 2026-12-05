@@ -1,66 +1,73 @@
 /**
- * MeshImmune wire protocol.
- *
- * Every alert must fit in a single legacy BLE advertisement (31 bytes total,
- * ~24 usable bytes of manufacturer data), so messages are a fixed 18-byte frame.
- *
- *  offset size field
- *  0      1    version
- *  1      1    type        (1 = alert, 2 = all-clear)
- *  2      1    ttl         (hops left)
- *  3      4    id          (random uint32, used for de-duplication)
- *  7      4    origin      (rotating ephemeral id of the reporter, never a real identity)
- *  11     1    severity    (0..3)
- *  12     2    symptoms    (bitmask, see SYMPTOMS)
- *  14     4    createdMin  (minutes since Unix epoch)
+ * MeshImmune network protocol, shared by the app and the relay server.
+ * Messages are small JSON objects sent over a WebSocket.
  */
 
-export const PROTOCOL_VERSION = 1;
-export const FRAME_SIZE = 18;
-/** 0xFFFF is the Bluetooth SIG "testing" company id. Replace with a real one for production. */
-export const COMPANY_ID = 0xffff;
-/** Service UUID advertised alongside the payload so scanners can filter quickly. */
-export const SERVICE_UUID = '6d657368-696d-6d75-6e65-000000000001';
+export const PROTOCOL_VERSION = 2;
+/** Alerts older than this are dropped everywhere. */
+export const ALERT_TTL_MS = 24 * 60 * 60 * 1000;
+/** Members can look at most this far around them. */
+export const MAX_RADIUS_KM = 25;
+export const RADIUS_CHOICES_KM = [1, 3, 10, 25] as const;
+/** Minimum gap between two reports from the same person. */
+export const REPORT_COOLDOWN_MS = 30 * 60 * 1000;
 
-export const MsgType = {
-  Alert: 1,
-  AllClear: 2,
-} as const;
-export type MsgType = (typeof MsgType)[keyof typeof MsgType];
-
-export interface Symptom {
-  key: string;
-  label: string;
-  weight: number;
+export interface LatLng {
+  lat: number;
+  lng: number;
 }
 
-/** Order matters: index = bit position in the 16-bit mask. Append only. */
-export const SYMPTOMS: readonly Symptom[] = [
-  { key: 'fever', label: 'Ateş', weight: 3 },
-  { key: 'cough', label: 'Öksürük', weight: 2 },
-  { key: 'breath', label: 'Nefes darlığı', weight: 4 },
-  { key: 'smell', label: 'Tat / koku kaybı', weight: 3 },
-  { key: 'fatigue', label: 'Halsizlik', weight: 1 },
-  { key: 'throat', label: 'Boğaz ağrısı', weight: 1 },
-  { key: 'headache', label: 'Baş ağrısı', weight: 1 },
-  { key: 'diarrhea', label: 'İshal', weight: 2 },
-  { key: 'vomiting', label: 'Kusma', weight: 2 },
-  { key: 'rash', label: 'Döküntü', weight: 2 },
-  { key: 'muscle', label: 'Kas ağrısı', weight: 1 },
-  { key: 'chills', label: 'Titreme', weight: 1 },
-  { key: 'diagnosed', label: 'Test ile doğrulandı', weight: 6 },
-];
+/** Order matters: index = bit position in the mask. Append only. Labels live in i18n. */
+export const SYMPTOMS = [
+  { key: 'fever', weight: 3 },
+  { key: 'cough', weight: 2 },
+  { key: 'breath', weight: 4 },
+  { key: 'smell', weight: 3 },
+  { key: 'fatigue', weight: 1 },
+  { key: 'throat', weight: 1 },
+  { key: 'headache', weight: 1 },
+  { key: 'diarrhea', weight: 2 },
+  { key: 'vomiting', weight: 2 },
+  { key: 'rash', weight: 2 },
+  { key: 'muscle', weight: 1 },
+  { key: 'chills', weight: 1 },
+  { key: 'diagnosed', weight: 6 },
+] as const;
+export type SymptomKey = (typeof SYMPTOMS)[number]['key'];
+const ALL_SYMPTOMS_MASK = (1 << SYMPTOMS.length) - 1;
 
-export interface MeshMessage {
-  version: number;
-  type: MsgType;
-  ttl: number;
-  id: number;
-  origin: number;
-  severity: number;
+export type AlertKind = 'alert' | 'clear';
+
+export interface Alert {
+  id: string;
+  kind: AlertKind;
   symptoms: number;
-  createdMin: number;
+  /** 0 none, 1 mild, 2 moderate, 3 severe */
+  severity: number;
+  /** Approximate position (snapped to a grid), never the exact location. */
+  lat: number;
+  lng: number;
+  createdAt: number;
 }
+
+export interface Member {
+  id: string;
+  lat: number;
+  lng: number;
+  /** Set when this member reported symptoms in the last 24 h. */
+  severity?: number;
+}
+
+export type ClientMessage =
+  | { t: 'hello'; v: number; id: string; pos: LatLng; radiusKm: number }
+  | { t: 'pos'; pos: LatLng; radiusKm: number }
+  | { t: 'report'; kind: AlertKind; symptoms: number };
+
+export type ServerMessage =
+  | { t: 'welcome'; serverTime: number }
+  | { t: 'nearby'; members: Member[] }
+  | { t: 'alert'; alert: Alert }
+  | { t: 'error'; code: 'bad_message' | 'rate_limited' | 'not_ready' };
 
 export function symptomsToMask(keys: readonly string[]): number {
   let mask = 0;
@@ -68,85 +75,63 @@ export function symptomsToMask(keys: readonly string[]): number {
     const i = SYMPTOMS.findIndex((s) => s.key === key);
     if (i >= 0) mask |= 1 << i;
   }
-  return mask & 0xffff;
+  return mask;
 }
 
-export function maskToSymptoms(mask: number): Symptom[] {
-  return SYMPTOMS.filter((_, i) => (mask & (1 << i)) !== 0);
+export function maskToSymptoms(mask: number): SymptomKey[] {
+  return SYMPTOMS.filter((_, i) => (mask & (1 << i)) !== 0).map((s) => s.key);
 }
 
 /** 0 = none, 1 = mild, 2 = moderate, 3 = severe. */
 export function severityFromMask(mask: number): number {
-  const score = maskToSymptoms(mask).reduce((sum, s) => sum + s.weight, 0);
+  const score = SYMPTOMS.reduce((sum, s, i) => ((mask & (1 << i)) !== 0 ? sum + s.weight : sum), 0);
   if (score === 0) return 0;
   if (score <= 3) return 1;
   if (score <= 7) return 2;
   return 3;
 }
 
-export function encode(msg: MeshMessage): Uint8Array {
-  const buf = new Uint8Array(FRAME_SIZE);
-  const view = new DataView(buf.buffer);
-  view.setUint8(0, msg.version);
-  view.setUint8(1, msg.type);
-  view.setUint8(2, msg.ttl);
-  view.setUint32(3, msg.id >>> 0);
-  view.setUint32(7, msg.origin >>> 0);
-  view.setUint8(11, msg.severity);
-  view.setUint16(12, msg.symptoms);
-  view.setUint32(14, msg.createdMin >>> 0);
-  return buf;
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+
+export function isLatLng(p: unknown): p is LatLng {
+  const o = p as LatLng;
+  return !!o && isNum(o.lat) && isNum(o.lng) && Math.abs(o.lat) <= 90 && Math.abs(o.lng) <= 180;
 }
 
-/** Returns null for anything that is not a well-formed frame of a known version. */
-export function decode(bytes: Uint8Array): MeshMessage | null {
-  if (bytes.length < FRAME_SIZE) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const version = view.getUint8(0);
-  const type = view.getUint8(1);
-  const ttl = view.getUint8(2);
-  const severity = view.getUint8(11);
-  if (version !== PROTOCOL_VERSION) return null;
-  if (type !== MsgType.Alert && type !== MsgType.AllClear) return null;
-  if (ttl > 16 || severity > 3) return null;
-  return {
-    version,
-    type,
-    ttl,
-    id: view.getUint32(3),
-    origin: view.getUint32(7),
-    severity,
-    symptoms: view.getUint16(12),
-    createdMin: view.getUint32(14),
-  };
-}
-
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-/** Small dependency-free base64 helpers (React Native has no Buffer). */
-export function toBase64(bytes: Uint8Array): string {
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
-    out += i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=';
-    out += i + 2 < bytes.length ? B64[n & 63] : '=';
+/** Strict validation of anything a client sends. Returns null for invalid input. */
+export function parseClientMessage(raw: string): ClientMessage | null {
+  if (raw.length > 2048) return null;
+  let m: any;
+  try {
+    m = JSON.parse(raw);
+  } catch {
+    return null;
   }
-  return out;
+  if (!m || typeof m !== 'object') return null;
+  const radiusOk = isNum(m.radiusKm) && m.radiusKm > 0 && m.radiusKm <= MAX_RADIUS_KM;
+  switch (m.t) {
+    case 'hello':
+      if (m.v !== PROTOCOL_VERSION || typeof m.id !== 'string' || !/^[a-f0-9]{8,32}$/.test(m.id)) return null;
+      if (!isLatLng(m.pos) || !radiusOk) return null;
+      return { t: 'hello', v: m.v, id: m.id, pos: { lat: m.pos.lat, lng: m.pos.lng }, radiusKm: m.radiusKm };
+    case 'pos':
+      if (!isLatLng(m.pos) || !radiusOk) return null;
+      return { t: 'pos', pos: { lat: m.pos.lat, lng: m.pos.lng }, radiusKm: m.radiusKm };
+    case 'report':
+      if (m.kind !== 'alert' && m.kind !== 'clear') return null;
+      if (!Number.isInteger(m.symptoms) || m.symptoms < 0 || (m.symptoms & ~ALL_SYMPTOMS_MASK) !== 0) return null;
+      if (m.kind === 'alert' && m.symptoms === 0) return null;
+      return { t: 'report', kind: m.kind, symptoms: m.kind === 'clear' ? 0 : m.symptoms };
+    default:
+      return null;
+  }
 }
 
-export function fromBase64(str: string): Uint8Array {
-  const clean = str.replace(/[^A-Za-z0-9+/]/g, '');
-  const out: number[] = [];
-  for (let i = 0; i < clean.length; i += 4) {
-    const n =
-      (B64.indexOf(clean[i]) << 18) |
-      (B64.indexOf(clean[i + 1]) << 12) |
-      ((clean[i + 2] ? B64.indexOf(clean[i + 2]) : 0) << 6) |
-      (clean[i + 3] ? B64.indexOf(clean[i + 3]) : 0);
-    out.push((n >> 16) & 255);
-    if (clean[i + 2]) out.push((n >> 8) & 255);
-    if (clean[i + 3]) out.push(n & 255);
+export function parseServerMessage(raw: string): ServerMessage | null {
+  try {
+    const m = JSON.parse(raw);
+    return m && typeof m.t === 'string' ? (m as ServerMessage) : null;
+  } catch {
+    return null;
   }
-  return new Uint8Array(out);
 }

@@ -1,96 +1,142 @@
 # MeshImmune
 
-**Telefonlardan oluşan yerel bir "bağışıklık ağı."** Biri belirtilerini paylaştığında, etrafındaki telefonlar internet ya da sunucu olmadan, Bluetooth üzerinden anında uyarılır ve risk seviyesine göre önlem önerisi alır.
+**An open-source early-warning network for outbreaks.** When someone shares their symptoms, everyone around them gets an alert within seconds, along with advice that fits how close they were and how serious it looks. No accounts, no names, no exact locations.
 
-*A local "immune network" made of phones. When someone shares symptoms, nearby phones are warned instantly over Bluetooth, with no internet and no server, and get advice matched to their risk.*
+> MeshImmune does not diagnose anyone. In an emergency, call your local emergency number.
 
-> MeshImmune tıbbi tanı koymaz. Acil durumda 112'yi arayın.
+## What it does
 
-## Nasıl çalışır
+- **Report in two taps.** Pick your symptoms and share them anonymously. The app estimates severity as you pick.
+- **Get warned nearby.** Everyone within the area they chose (1, 3, 10 or 25 km) gets a push notification and a vibration, rated low, medium or high risk.
+- **See your area on a map.** People around you appear as dots. Anyone who reported symptoms in the last 24 hours shows in the colour of their risk, and your area is drawn as a ring around you.
+- **Live "immune field".** The home screen shows your surroundings as a living cell. Its membrane breathes, takes on the colour of your current risk, and ripples once when a new alert arrives.
+- **Six languages**, chosen on first launch: English, Türkçe, Español, Deutsch, Français, Português.
+- **Demo mode** simulates a busy neighbourhood, so you can try everything without a server.
 
-```
- [Ayşe] --BLE--> [Ben] --BLE--> [Can] --BLE--> [Deniz] --BLE--> [Ece]
-  bildirir      doğrudan       1 adım         2 adım          3 adım   (TTL biter)
-```
-
-1. Her telefon sürekli Bluetooth Low Energy ile çevresini dinler (bağlantı ya da eşleştirme yok).
-2. Biri belirti bildirdiğinde 18 baytlık anonim bir uyarı yayınlanır.
-3. Uyarıyı duyan her telefon onu bir adım eksik TTL ile yeniden yayınlar (gossip / flooding). Aynı uyarı ikinci kez işlenmez.
-4. Uyarı en fazla 4 adım yayılır ve 24 saat sonra geçersiz olur.
-5. Alıcı; belirtilerin şiddeti, adım sayısı ve sinyal gücünden tahmini mesafeye göre **düşük / orta / yüksek** risk hesaplar ve bildirim gösterir.
-
-## Gizlilik
-
-- Hesap, telefon numarası, konum, sunucu **yok**.
-- Kimlik: her 15 dakikada değişen rastgele 32 bitlik sayı.
-- Bildirim sıklığı sınırlı (30 dakikada bir) — spam ve panik yayılmasını azaltır.
-- Geçmiş yalnızca cihazda (AsyncStorage) tutulur, tek dokunuşla silinir.
-
-## Protokol
-
-Tek bir eski tip BLE reklamına sığan sabit 18 baytlık çerçeve (`src/core/protocol.ts`):
-
-| Bayt | Alan | Açıklama |
-|---|---|---|
-| 0 | version | 1 |
-| 1 | type | 1 = uyarı, 2 = iyileşti |
-| 2 | ttl | kalan adım |
-| 3–6 | id | tekrarları elemek için rastgele |
-| 7–10 | origin | dönen anonim kimlik |
-| 11 | severity | 0–3 |
-| 12–13 | symptoms | belirti bit maskesi |
-| 14–17 | createdMin | Unix dakikası |
-
-Veri, üretici verisi (manufacturer data) alanında `0xFFFF` (test) şirket kimliği ile taşınır.
-
-## Proje yapısı
+## How it works
 
 ```
-App.tsx                      sekmeler ve kabuk
-src/core/protocol.ts         çerçeve kodlama, belirtiler, şiddet
-src/core/mesh.ts             gossip motoru: TTL, tekrar eleme, hız sınırı, kimlik döndürme
-src/core/risk.ts             mesafe tahmini ve risk değerlendirmesi
-src/transport/BleTransport.ts         gerçek Bluetooth (tarama + reklam)
-src/transport/SimulatedTransport.ts   demo modu
-src/state/MeshContext.tsx    durum, bildirimler, kalıcılık
-src/screens/*                Ağ, Bildir, Uyarılar, Ayarlar ekranları
-tests/core.test.ts           çekirdek testleri (Node test runner)
+ phone A ──report──►  relay server  ──alert──►  every phone within its own radius of A
+   ▲                    (memory only)                          │
+   └──────────── nearby members (blurred), refreshed every 10 s ◄┘
 ```
 
-Çekirdek (`src/core`) platformdan bağımsızdır; React Native olmadan test edilir.
+1. The app connects to a **relay** over a WebSocket and sends a random ID, a blurred position and the radius you chose.
+2. When you report, the relay forwards the alert to every connected person whose radius covers you, and keeps it for 24 hours for people who connect later.
+3. Each phone scores its own risk from **severity**, **distance** and **age** of the report, then shows tailored advice.
 
-## Çalıştırma
+## Privacy by design
 
-Gereken: Node 22+, Android Studio (Android için) veya Xcode (iOS için).
+| What | How |
+|---|---|
+| Identity | No account, name or phone number. A random ID is generated on every app start. |
+| Location | Snapped to a ~200 m grid on the phone **and** again on the server. Your exact location never leaves your device. |
+| Other people's IDs | Only a 6-character prefix is shared, and it changes every session. |
+| Storage | The relay keeps everything in memory. Restart it and it forgets. Reports expire after 24 hours. |
+| Abuse | One report per person per 30 minutes, at most 4 per IP. All input is strictly validated. |
+
+## Run the app
+
+Requirements: Node 22.18+ (24 recommended), and Android Studio or Xcode for a development build. The app uses native modules (maps, location), so it runs in a development build, not in Expo Go.
 
 ```bash
 npm install
-npm test                 # çekirdek testleri
 npx expo prebuild
-npx expo run:android     # gerçek cihaz önerilir; emülatörde Bluetooth yoktur
+npx expo run:android      # or: npx expo run:ios
 ```
 
-Bluetooth ağı için en az iki gerçek Android telefon gerekir. Tek cihazda ya da emülatörde **Ayarlar → Demo** modu çevredeki telefonları simüle eder.
+The app starts in **demo mode**. To use a real relay, either set it at build time:
 
-## Bilinen sınırlar
+```bash
+cp .env.example .env      # then edit EXPO_PUBLIC_RELAY_URL
+```
 
-- **iOS** uygulamaların üretici verisi yayınlamasına izin vermez: iPhone uyarı alır ama aktaramaz. Android hem alır hem aktarır.
-- `react-native-ble-advertiser` eski mimari bir modüldür; React Native'in uyumluluk katmanı üzerinden çalışır. Uzun vadede yerel bir Expo modülüne taşınmalı.
-- Arka planda sürekli yayın için Android'de ön plan servisi eklenmeli (yol haritasında).
-- Sahte bildirimler: hız sınırı var, ancak sağlık kuruluşu imzalı "doğrulandı" bildirimi henüz yok.
-- RSSI ile mesafe tahmini telefonlara göre çok değişir; yalnızca ipucudur.
+or enter the address in **Settings → Connection** inside the app.
 
-## Yol haritası
+## Run the relay
 
-- [ ] Android ön plan servisi ile arka plan çalışma
-- [ ] Sağlık kuruluşu imzalı doğrulanmış bildirimler (Ed25519)
-- [ ] Wi-Fi Aware / Nearby Connections ile daha uzun menzil
-- [ ] Çoklu dil desteği
+The relay is plain Node with **zero dependencies**: no `npm install` needed.
 
-## Katkı
+```bash
+node server/main.ts            # listens on :8080
+PORT=3000 node server/main.ts
+```
 
-Pull request'ler açıktır. Değişiklik yapmadan önce `npm test` çalıştırın.
+- `ws://<host>/ws`: the MeshImmune protocol
+- `GET /health`: `{"ok":true,"online":N,"alerts":N}`
 
-## Lisans
+With Docker:
 
-MIT
+```bash
+docker build -f server/Dockerfile -t meshimmune-relay .
+docker run -p 8080:8080 meshimmune-relay
+```
+
+In production, put it behind TLS (Caddy, nginx, or any host that terminates HTTPS) and point the app at `wss://your-host/ws`. If you use a reverse proxy, make sure it sets `X-Forwarded-For`, so per-IP rate limits apply to real clients.
+
+## Protocol
+
+JSON messages over a WebSocket, defined and validated in [`src/core/protocol.ts`](src/core/protocol.ts) and shared by the app and the relay.
+
+| Direction | Message | Purpose |
+|---|---|---|
+| app → relay | `hello { v, id, pos, radiusKm }` | Join with a random ID and blurred position |
+| app → relay | `pos { pos, radiusKm }` | Moved or changed area |
+| app → relay | `report { kind: "alert" \| "clear", symptoms }` | Share symptoms (bitmask) or recovery |
+| relay → app | `welcome { serverTime }` | Connected |
+| relay → app | `nearby { members[] }` | Blurred positions of people in your area |
+| relay → app | `alert { alert }` | A report inside your area |
+| relay → app | `error { code }` | `bad_message`, `rate_limited`, `not_ready` |
+
+## Project structure
+
+```
+App.tsx                     fonts, onboarding gate, tab shell
+src/core/                   platform-independent logic, shared with the server
+  protocol.ts               messages, symptoms, severity, validation
+  geo.ts                    distance, 200 m grid blurring, circle geometry
+  risk.ts                   risk level and advice from severity, distance, age
+src/net/                    RelayClient (WebSocket, auto-reconnect) and DemoNetwork
+src/state/AppContext.tsx    settings, location, network, alerts, notifications
+src/i18n/                   en, tr, es, de, fr, pt
+src/ui/                     ImmuneField, TabBar, Button, AlertRow, icons
+src/screens/                Onboarding, Home, Map, Report, Alerts, Settings
+server/                     relay: logic (relay.ts), tiny WebSocket layer (ws.ts), HTTP entry
+tests/                      core, relay (including a real WebSocket round trip), translations
+```
+
+## Design
+
+The visual language borrows from **H&E histology staining**: hematoxylin violet `#4330A3` for the brand, eosin pink `#E0437C` for danger, amber `#D98A12` for caution and cell green `#24936F` for all-clear, on cool slide-glass grey `#F2F1F6`. Type is set in Bricolage Grotesque (display) and Instrument Sans (text). Motion is limited to the breathing immune field and feedback on what you touch, and it respects the system's reduce-motion setting.
+
+Maps use [MapLibre](https://maplibre.org/) with free [OpenFreeMap](https://openfreemap.org/) tiles (OpenStreetMap data), so no API key is needed.
+
+## Tests
+
+```bash
+npm test
+```
+
+13 tests cover severity and validation, geo blurring, risk scoring, radius-based delivery, rate limits, 24-hour expiry, a real WebSocket round trip against the relay, and the completeness of all six translations.
+
+## Known limitations
+
+- The relay is a single process with in-memory state. Running several instances needs a shared store (for example Redis pub/sub).
+- Alerts arrive while the app is open or in the foreground. Background delivery needs a push service (FCM / APNs), which is on the roadmap.
+- Reports are self-declared. A signed "verified by a health provider" report is planned.
+- People in the same 200 m cell appear at the same point on the map. This is intentional.
+
+## Roadmap
+
+- [ ] Background alerts via push notifications
+- [ ] Health-provider-signed verified reports (Ed25519)
+- [ ] Horizontal scaling for the relay
+- [ ] More languages (contributions welcome)
+
+## Contributing
+
+Pull requests are welcome. Run `npm test` before opening one. To add a language, copy `src/i18n/en.ts`, translate it, register it in `src/i18n/index.ts`, and the i18n test will check that nothing is missing.
+
+## License
+
+[MIT](LICENSE)

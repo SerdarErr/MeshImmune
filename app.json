@@ -2,25 +2,18 @@
   "expo": {
     "name": "MeshImmune",
     "slug": "meshimmune",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "backgroundColor": "#F4F6F3",
+    "backgroundColor": "#F2F1F6",
     "ios": {
       "bundleIdentifier": "org.meshimmune.app",
-      "infoPlist": {
-        "NSBluetoothAlwaysUsageDescription": "MeshImmune yakındaki telefonlardan anonim sağlık uyarılarını almak için Bluetooth kullanır.",
-        "UIBackgroundModes": ["bluetooth-central"]
-      }
+      "supportsTablet": false
     },
     "android": {
       "package": "org.meshimmune.app",
       "permissions": [
-        "android.permission.BLUETOOTH",
-        "android.permission.BLUETOOTH_ADMIN",
-        "android.permission.BLUETOOTH_SCAN",
-        "android.permission.BLUETOOTH_ADVERTISE",
-        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.VIBRATE"
@@ -28,15 +21,16 @@
     },
     "plugins": [
       [
-        "react-native-ble-plx",
+        "expo-location",
         {
-          "isBackgroundEnabled": true,
-          "modes": ["central"],
-          "neverForLocation": true,
-          "bluetoothAlwaysPermission": "MeshImmune yakındaki telefonlardan anonim sağlık uyarılarını almak için Bluetooth kullanır."
+          "locationWhenInUsePermission": "MeshImmune uses your approximate location to warn you about symptoms reported near you. Your exact location never leaves your phone."
         }
       ],
+      "expo-localization",
       "expo-notifications",
+      "expo-font",
+      ["expo-splash-screen", { "backgroundColor": "#F2F1F6", "imageWidth": 160 }],
+      "@maplibre/maplibre-react-native",
       ["expo-build-properties", { "android": { "minSdkVersion": 26 } }]
     ]
   }

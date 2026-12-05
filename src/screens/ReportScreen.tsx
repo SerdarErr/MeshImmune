@@ -1,53 +1,58 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useMesh } from '../state/MeshContext';
+import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { severityFromMask, SYMPTOMS, symptomsToMask } from '../core/protocol';
-import { colors, space } from '../theme';
-
-const SEVERITY = ['Belirti seçilmedi', 'Hafif', 'Orta', 'Ciddi'];
+import { useApp, type ReportResult } from '../state/AppContext';
+import { Button } from '../ui/Button';
+import { Icon } from '../ui/Icon';
+import { colors, fonts, radius, severityColor, space, type } from '../theme';
 
 export function ReportScreen() {
-  const { report, allClear, cooldownMin } = useMesh();
+  const { t, report, cooldownMin } = useApp();
+  const insets = useSafeAreaInsets();
   const [picked, setPicked] = useState<string[]>([]);
   const mask = symptomsToMask(picked);
   const severity = severityFromMask(mask);
+  const meterColor = severityColor[severity];
 
-  const toggle = (key: string) =>
+  const toggle = (key: string) => {
+    Haptics.selectionAsync().catch(() => undefined);
     setPicked((p) => (p.includes(key) ? p.filter((k) => k !== key) : [...p, key]));
-
-  const send = () => {
-    Alert.alert(
-      'Belirtileri paylaş',
-      'Kimliğin, konumun veya telefon bilgin paylaşılmaz. Yalnızca seçtiğin belirtiler anonim olarak yakındaki telefonlara gönderilir.',
-      [
-        { text: 'Vazgeç', style: 'cancel' },
-        {
-          text: 'Paylaş',
-          onPress: async () => {
-            const ok = await report(mask);
-            if (ok) {
-              setPicked([]);
-              Alert.alert('Gönderildi', 'Çevrendekiler uyarıldı. Lütfen kendini izole et ve bir sağlık kuruluşuna danış.');
-            } else {
-              Alert.alert('Biraz bekle', 'Kötüye kullanımı önlemek için 30 dakikada bir bildirim yapılabilir.');
-            }
-          },
-        },
-      ],
-    );
   };
+
+  const explain = (r: ReportResult) => {
+    if (r === 'limited') Alert.alert(t('report.limited', { min: cooldownMin || 30 }));
+    if (r === 'offline') Alert.alert(t('report.offline'));
+  };
+
+  const send = () =>
+    Alert.alert(t('report.confirm.title'), t('report.confirm.body'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      {
+        text: t('common.share'),
+        onPress: async () => {
+          const r = await report('alert', mask);
+          if (r !== 'ok') return explain(r);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+          setPicked([]);
+          Alert.alert(t('report.sent.title'), t('report.sent.body'));
+        },
+      },
+    ]);
 
   const recovered = async () => {
-    const ok = await allClear();
-    Alert.alert(ok ? 'Teşekkürler' : 'Biraz bekle', ok ? 'İyileştiğin çevrene bildirildi.' : `${cooldownMin} dakika sonra tekrar dene.`);
+    const r = await report('clear', 0);
+    if (r !== 'ok') return explain(r);
+    Alert.alert(t('report.clear.sent'));
   };
 
+  const locked = cooldownMin > 0;
+
   return (
-    <ScrollView contentContainerStyle={styles.wrap}>
-      <Text style={styles.title}>Belirti bildir</Text>
-      <Text style={styles.lead}>
-        Kendini hasta hissediyorsan belirtilerini seç. Uyarı, yakındaki telefonlara internet olmadan ulaşır.
-      </Text>
+    <ScrollView style={styles.root} contentContainerStyle={[styles.wrap, { paddingTop: insets.top + space(6) }]}>
+      <Text style={styles.title} accessibilityRole="header">{t('report.title')}</Text>
+      <Text style={styles.lead}>{t('report.lead')}</Text>
 
       <View style={styles.grid}>
         {SYMPTOMS.map((s) => {
@@ -56,60 +61,69 @@ export function ReportScreen() {
             <Pressable
               key={s.key}
               onPress={() => toggle(s.key)}
-              style={[styles.chip, on && styles.chipOn]}
               accessibilityRole="checkbox"
               accessibilityState={{ checked: on }}
+              style={[styles.tile, on && styles.tileOn]}
             >
-              <Text style={[styles.chipText, on && styles.chipTextOn]}>{s.label}</Text>
+              <View style={[styles.box, on && styles.boxOn]}>{on && <Icon name="check" size={16} color={colors.white} />}</View>
+              <Text style={[styles.tileText, on && styles.tileTextOn]}>{t(`sym.${s.key}`)}</Text>
             </Pressable>
           );
         })}
       </View>
 
-      <Text style={styles.severity}>Tahmini şiddet: {SEVERITY[severity]}</Text>
+      <View style={styles.meterWrap} accessible accessibilityLabel={`${t('report.severity')}: ${t(`severity.${severity}` as 'severity.0')}`}>
+        <View style={styles.meterHead}>
+          <Text style={styles.meterLabel}>{t('report.severity')}</Text>
+          <Text style={[styles.meterValue, { color: severity ? meterColor : colors.inkSoft }]}>
+            {t(`severity.${severity}` as 'severity.0')}
+          </Text>
+        </View>
+        <View style={styles.meter}>
+          {[1, 2, 3].map((n) => (
+            <View key={n} style={[styles.seg, { backgroundColor: severity >= n ? meterColor : colors.sunken }]} />
+          ))}
+        </View>
+      </View>
 
-      <Pressable
+      <Button
+        label={locked ? t('report.cooldown', { min: cooldownMin }) : t('report.send')}
+        variant="danger"
+        disabled={mask === 0 || locked}
         onPress={send}
-        disabled={mask === 0 || cooldownMin > 0}
-        style={[styles.primary, (mask === 0 || cooldownMin > 0) && styles.disabled]}
-      >
-        <Text style={styles.primaryText}>
-          {cooldownMin > 0 ? `${cooldownMin} dk sonra tekrar bildirebilirsin` : 'Anonim olarak paylaş'}
-        </Text>
-      </Pressable>
-
-      <Pressable onPress={recovered} style={styles.secondary}>
-        <Text style={styles.secondaryText}>İyileştim, çevreme bildir</Text>
-      </Pressable>
-
-      <Text style={styles.note}>
-        MeshImmune tıbbi tanı koymaz. Acil bir durumda 112’yi ara.
-      </Text>
+      />
+      <Button label={t('report.recovered')} variant="quiet" disabled={locked} onPress={recovered} />
+      <Text style={styles.note}>{t('report.disclaimer')}</Text>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { padding: space(5), gap: space(4) },
-  title: { fontSize: 26, fontWeight: '800', color: colors.ink },
-  lead: { fontSize: 15, color: colors.muted, lineHeight: 21 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2) },
-  chip: {
-    borderWidth: 1,
-    borderColor: colors.line,
+  root: { flex: 1, backgroundColor: colors.glass },
+  wrap: { paddingHorizontal: space(6), paddingBottom: 140, gap: space(4) },
+  title: { ...type.h1, color: colors.ink },
+  lead: { ...type.body, color: colors.inkSoft },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2), marginTop: space(1) },
+  tile: {
+    width: '48.8%',
+    minHeight: 64,
+    borderRadius: radius.m,
     backgroundColor: colors.surface,
-    borderRadius: 999,
-    paddingHorizontal: space(4),
-    paddingVertical: space(3),
+    padding: space(3.5),
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space(3),
   },
-  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipText: { fontSize: 15, color: colors.ink },
-  chipTextOn: { color: '#fff', fontWeight: '700' },
-  severity: { fontSize: 15, color: colors.ink, fontWeight: '600' },
-  primary: { backgroundColor: colors.high, borderRadius: 14, padding: space(4), alignItems: 'center' },
-  primaryText: { color: '#fff', fontSize: 16, fontWeight: '700' },
-  disabled: { opacity: 0.4 },
-  secondary: { borderRadius: 14, padding: space(4), alignItems: 'center', borderWidth: 1, borderColor: colors.accent },
-  secondaryText: { color: colors.accent, fontSize: 16, fontWeight: '700' },
-  note: { fontSize: 13, color: colors.muted, textAlign: 'center' },
+  tileOn: { backgroundColor: colors.hema },
+  box: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, borderColor: colors.line, alignItems: 'center', justifyContent: 'center' },
+  boxOn: { borderColor: 'rgba(255,255,255,0.6)', backgroundColor: 'rgba(255,255,255,0.16)' },
+  tileText: { fontFamily: fonts.bodyMedium, fontSize: 15, lineHeight: 19, color: colors.ink, flex: 1 },
+  tileTextOn: { fontFamily: fonts.bodySemi, color: colors.white },
+  meterWrap: { gap: space(2.5), marginVertical: space(2) },
+  meterHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
+  meterLabel: { ...type.bodyStrong, color: colors.ink },
+  meterValue: { fontFamily: fonts.displayBold, fontSize: 20 },
+  meter: { flexDirection: 'row', gap: space(1.5) },
+  seg: { flex: 1, height: 8, borderRadius: 4 },
+  note: { ...type.small, color: colors.inkSoft, textAlign: 'center', marginTop: space(1) },
 });
