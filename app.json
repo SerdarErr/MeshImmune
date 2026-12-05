@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "MeshImmune",
+    "slug": "meshimmune",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F4F6F3",
+    "ios": {
+      "bundleIdentifier": "org.meshimmune.app",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "MeshImmune yakındaki telefonlardan anonim sağlık uyarılarını almak için Bluetooth kullanır.",
+        "UIBackgroundModes": ["bluetooth-central"]
+      }
+    },
+    "android": {
+      "package": "org.meshimmune.app",
+      "permissions": [
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_ADVERTISE",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "plugins": [
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": true,
+          "modes": ["central"],
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "MeshImmune yakındaki telefonlardan anonim sağlık uyarılarını almak için Bluetooth kullanır."
+        }
+      ],
+      "expo-notifications",
+      ["expo-build-properties", { "android": { "minSdkVersion": 26 } }]
+    ]
+  }
+}
