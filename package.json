@@ -10,7 +10,7 @@
     "ios": "expo run:ios",
     "relay": "node server/main.ts",
     "test": "node --test --test-concurrency=1 tests/core.test.ts tests/server.test.ts tests/i18n.test.ts tests/security.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json"
   },
   "dependencies": {
     "@expo-google-fonts/bricolage-grotesque": "^0.4.1",
@@ -37,6 +37,7 @@
     "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
+    "@types/node": "^24.0.0",
     "@types/react": "~19.3.0",
     "typescript": "~6.0.3"
   },
