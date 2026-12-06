@@ -2,7 +2,7 @@
 # Run locked down:
 #   docker run -d -p 8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges \
 #     --memory 512m --pids-limit 100 meshimmune-relay
-FROM node:24-alpine
+FROM node:25-alpine
 WORKDIR /app
 COPY src/core ./src/core
 COPY src/i18n ./src/i18n
