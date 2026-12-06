@@ -66,7 +66,7 @@ export function acceptUpgrade(req: IncomingMessage, raw: Duplex, options: Upgrad
   );
 
   const ip = clientIp(req, options.trustProxyHops);
-  let buffer = Buffer.alloc(0);
+  let buffer: Buffer = Buffer.alloc(0);
   let closed = false;
   let alive = true;
 

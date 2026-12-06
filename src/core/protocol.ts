@@ -218,7 +218,7 @@ export function parseServerMessage(raw: string): ServerMessage | null {
       if (!Array.isArray(m.members) || m.members.length > MAX_NEARBY_MEMBERS) return null;
       const members: Member[] = [];
       for (const x of m.members) {
-        if (!x || typeof x.id !== 'string' || !/^[a-f0-9]{1,32}$/.test(x.id) || !isLatLng(x)) return null;
+        if (!x || typeof x.id !== 'string' || !/^[a-f0-9]{1,32}$/.test(x.id) || !isLatLng({ lat: x.lat, lng: x.lng })) return null;
         if (x.severity !== undefined && !isSeverity(x.severity)) return null;
         members.push({ id: x.id, lat: x.lat, lng: x.lng, ...(x.severity !== undefined ? { severity: x.severity } : {}) });
       }
@@ -245,7 +245,7 @@ function parseAlert(a: any): Alert | null {
   if (a.kind !== 'alert' && a.kind !== 'clear') return null;
   if (!Number.isInteger(a.symptoms) || a.symptoms < 0 || (a.symptoms & ~ALL_SYMPTOMS_MASK) !== 0) return null;
   if (a.disease !== undefined && !diseaseInfo(a.disease)) return null;
-  if (!isSeverity(a.severity) || !isLatLng(a) || !isNum(a.createdAt)) return null;
+  if (!isSeverity(a.severity) || !isLatLng({ lat: a.lat, lng: a.lng }) || !isNum(a.createdAt)) return null;
   // A report from the future, or older than the alert lifetime, is not shown.
   if (a.createdAt > Date.now() + 5 * 60_000 || a.createdAt < Date.now() - ALERT_TTL_MS) return null;
   return {
