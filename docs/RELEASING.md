@@ -16,6 +16,18 @@ git tag v0.3.0 && git push origin v0.3.0
 
 Before each release, raise `version` in `app.json` and `package.json`, and increase `android.versionCode` and `ios.buildNumber` by one.
 
+## Relay server on Cloudflare (free)
+
+The relay runs on Cloudflare Workers with one Durable Object. The free plan is enough to start (100,000 requests a day; incoming WebSocket messages count 1 for every 20), and no payment card is needed. The **Cloudflare relay** workflow checks and bundles it on every push, and deploys it once these secrets exist:
+
+1. Sign in at [dash.cloudflare.com](https://dash.cloudflare.com) (an existing account works).
+2. My Profile > API Tokens > Create Token > template **Edit Cloudflare Workers**. Save it as the `CLOUDFLARE_API_TOKEN` repository secret.
+3. Copy the Account ID (Workers & Pages overview, right side) into the `CLOUDFLARE_ACCOUNT_ID` secret.
+4. Run the **Cloudflare relay** workflow (Actions tab > Run workflow). Its summary shows the address, for example `wss://meshimmune-relay.<your-subdomain>.workers.dev/ws`.
+5. Put that address in the `RELAY_URL` repository variable (below) so app builds use it.
+
+`https://<relay>/health` shows how many people are online. Optional: `npx wrangler secret put EXPO_ACCESS_TOKEN` (in `cloudflare/`) if your Expo project requires authenticated pushes.
+
 ## Settings for production builds
 
 In the repository's Settings > Secrets and variables > Actions > **Variables**:

@@ -78,6 +78,8 @@ PORT=3000 node server/main.ts
 - `GET /health`: `{"ok":true,"online":N,"alerts":N,"push":N}`
 - Background alerts are sent through Expo's push service. Set `PUSH=off` to disable them, and `EXPO_ACCESS_TOKEN` if your Expo project requires authenticated pushes.
 
+On Cloudflare Workers (free plan, no server to manage): see `cloudflare/` and the setup in [docs/RELEASING.md](docs/RELEASING.md#relay-server-on-cloudflare-free). It runs the same relay code and limits.
+
 With Docker:
 
 ```bash
