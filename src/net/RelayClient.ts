@@ -1,4 +1,4 @@
-import { parseServerMessage, PROTOCOL_VERSION, type AlertKind, type ClientMessage, type DiseaseKey, type LatLng } from '../core/protocol';
+import { isSafeRelayUrl, parseServerMessage, PROTOCOL_VERSION, type AlertKind, type ClientMessage, type DiseaseKey, type LatLng } from '../core/protocol';
 import type { NetHandlers, Network } from './types';
 
 /** Talks to a MeshImmune relay over WebSocket and reconnects with backoff. */
@@ -26,6 +26,8 @@ export class RelayClient implements Network {
 
   private connect(): void {
     if (this.stopped) return;
+    // Never send location over an unencrypted link to anything but a local test relay.
+    if (!isSafeRelayUrl(this.url)) return this.h?.onStatus('offline');
     this.h?.onStatus('connecting');
     let ws: WebSocket;
     try {

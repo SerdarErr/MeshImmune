@@ -24,6 +24,9 @@ interface MemberState {
   pos: LatLng;
   radiusKm: number;
   pushToken?: string;
+  posAt: number;
+  /** Big position jumps so far. A handful is normal (GPS fix, travel); many means scraping. */
+  jumps: number;
 }
 
 /** A phone that asked to be woken up for alerts while the app is closed. */
@@ -48,7 +51,20 @@ export interface RelayOptions {
   pusher?: Pusher | null;
   /** Push subscriptions kept per IP, to stop one client from filling memory. */
   subscriptionsPerIp?: number;
+  maxSubscriptions?: number;
+  /** Alerts kept at once (all areas), so a flood cannot exhaust memory. */
+  maxAlerts?: number;
+  /** Alerts accepted from one 200 m cell per cooldown window, so one place cannot be flooded. */
+  alertsPerCell?: number;
+  /** Seconds between position updates from one connection. */
+  minPosIntervalMs?: number;
+  /** Large position jumps allowed per connection before further jumps are ignored. */
+  maxJumps?: number;
 }
+
+/** Faster than this between two updates counts as a jump, not as travel. */
+const JUMP_KMH = 300;
+const JUMP_MIN_KM = 5;
 
 /**
  * The relay keeps who is online and the alerts of the last 24 hours, all in
@@ -72,12 +88,21 @@ export class Relay {
       maxNearby: 400,
       pusher: null,
       subscriptionsPerIp: 20,
+      maxSubscriptions: 200_000,
+      maxAlerts: 50_000,
+      alertsPerCell: 5,
+      minPosIntervalMs: 3_000,
+      maxJumps: 3,
       ...options,
     };
   }
 
   get subscriptionCount(): number {
     return this.subscriptions.size;
+  }
+
+  isMember(conn: Conn): boolean {
+    return this.members.has(conn);
   }
 
   get onlineCount(): number {
@@ -103,10 +128,28 @@ export class Relay {
     if (msg.t === 'hello' || msg.t === 'pos') {
       const prev = this.members.get(conn);
       if (msg.t === 'pos' && !prev) return this.send(conn, { t: 'error', code: 'not_ready' });
+      // One hello per connection: a fresh id would reset the report cooldown.
+      if (msg.t === 'hello' && prev) return this.send(conn, { t: 'error', code: 'bad_message' });
+      if (msg.t === 'hello' && this.idInUse(msg.id)) return this.send(conn, { t: 'error', code: 'bad_message' });
+      const pos = snapToGrid(msg.pos, this.o.gridMeters);
+      let jumps = prev?.jumps ?? 0;
+      if (prev) {
+        // Throttle updates, and ignore teleporting: hopping around the map to collect
+        // everyone's position is the main way to abuse the nearby list.
+        if (now - prev.posAt < this.o.minPosIntervalMs) return;
+        const km = distanceKm(prev.pos, pos);
+        const hours = Math.max((now - prev.posAt) / 3_600_000, 1 / 3600);
+        if (km > JUMP_MIN_KM && km / hours > JUMP_KMH) {
+          if (jumps >= this.o.maxJumps) return;
+          jumps++;
+        }
+      }
       const state: MemberState = {
         id: msg.t === 'hello' ? msg.id : prev!.id,
-        pos: snapToGrid(msg.pos, this.o.gridMeters),
+        pos,
         radiusKm: msg.radiusKm,
+        posAt: now,
+        jumps,
         ...(prev?.pushToken ? { pushToken: prev.pushToken } : {}),
       };
       this.members.set(conn, state);
@@ -131,7 +174,11 @@ export class Relay {
         return;
       }
       const isNew = !this.subscriptions.has(msg.token);
-      if (isNew && this.subscriptionsFromIp(conn.ip) >= this.o.subscriptionsPerIp) {
+      if (
+        isNew &&
+        (this.subscriptions.size >= this.o.maxSubscriptions ||
+          this.subscriptionsFromIp(conn.ip) >= this.o.subscriptionsPerIp)
+      ) {
         return this.send(conn, { t: 'error', code: 'rate_limited' });
       }
       me.pushToken = msg.token;
@@ -154,6 +201,14 @@ export class Relay {
     const ipTimes = (this.reportsByIp.get(conn.ip) ?? []).filter((t) => now - t < REPORT_COOLDOWN_MS);
     if (now - last < REPORT_COOLDOWN_MS || ipTimes.length >= this.o.reportsPerIp) {
       return this.send(conn, { t: 'error', code: 'rate_limited' });
+    }
+    if (msg.kind === 'alert') {
+      const inCell = this.alerts.filter(
+        (a) => a.kind === 'alert' && now - a.createdAt < REPORT_COOLDOWN_MS && a.lat === me.pos.lat && a.lng === me.pos.lng,
+      ).length;
+      if (inCell >= this.o.alertsPerCell || this.alerts.length >= this.o.maxAlerts) {
+        return this.send(conn, { t: 'error', code: 'rate_limited' });
+      }
     }
     this.lastReportById.set(me.id, now);
     this.reportsByIp.set(conn.ip, [...ipTimes, now]);
@@ -203,6 +258,11 @@ export class Relay {
         for (const r of results) if (r.gone) this.subscriptions.delete(r.to);
       })
       .catch(() => undefined);
+  }
+
+  private idInUse(id: string): boolean {
+    for (const m of this.members.values()) if (m.id === id) return true;
+    return false;
   }
 
   private touchSubscription(me: MemberState, now: number): void {

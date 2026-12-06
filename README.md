@@ -82,10 +82,47 @@ With Docker:
 
 ```bash
 docker build -f server/Dockerfile -t meshimmune-relay .
-docker run -p 8080:8080 meshimmune-relay
+docker run -d -p 8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges   --memory 512m --pids-limit 100 meshimmune-relay
 ```
 
-In production, put it behind TLS (Caddy, nginx, or any host that terminates HTTPS) and point the app at `wss://your-host/ws`. If you use a reverse proxy, make sure it sets `X-Forwarded-For`, so per-IP rate limits apply to real clients.
+In production, put it behind TLS (Caddy, nginx, or any host that terminates HTTPS) and point the app at `wss://your-host/ws`. The app refuses unencrypted `ws://` addresses except for local test relays. If a reverse proxy sits in front of the relay, set `TRUST_PROXY_HOPS=1` (one proxy) so per-IP limits use the real client address. Leave it at `0` otherwise, or clients could fake their IP through `X-Forwarded-For`.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | Port to listen on |
+| `TRUST_PROXY_HOPS` | `0` | Reverse proxies you run in front of the relay |
+| `PUSH` | on | `off` disables background push notifications |
+| `EXPO_ACCESS_TOKEN` | none | Needed only if your Expo project requires authenticated pushes |
+
+## Security
+
+MeshImmune handles approximate locations and health reports, so the relay and the app treat every input as hostile.
+
+**Relay**
+
+- Limits: 20,000 connections in total, 30 per IP, 40 messages per 10 seconds per connection, a 15-second deadline to say hello, 4 KB per message.
+- WebSocket layer: unmasked, fragmented, binary and oversized frames close the connection. Dead peers are dropped by a heartbeat, and a peer that stops reading is cut off before its unsent data fills memory.
+- Every client message is strictly validated: types, ranges, ids, symptom bits, disease keys and push tokens.
+- Each connection gets one hello, and a live id cannot be taken over by another connection.
+- Position updates are throttled. Repeated teleporting is ignored, so nobody can hop around the map to collect who is where.
+- Report limits apply per person, per IP and per 200 m area. Alert and push-subscription stores have hard caps.
+- `X-Forwarded-For` is ignored unless `TRUST_PROXY_HOPS` is set.
+- HTTP responses send `nosniff`, `DENY` framing, `no-referrer` and a `default-src 'none'` CSP. Only `GET`/`HEAD` are accepted, and slow requests time out.
+- Push calls to Expo time out after 10 seconds.
+- Nothing is written to disk. Exact positions never leave the phone.
+
+**App**
+
+- Relay messages are validated as strictly as client messages, so a malicious relay cannot push oversized lists, future-dated or fake alerts, or arbitrary text into the UI.
+- Relay addresses must use `wss://`. Plain `ws://` works only for localhost and private network addresses.
+- Android backups are disabled, so the device id and settings are not copied off the phone.
+
+**Project**
+
+- CI runs the tests on every push and pull request. CodeQL scans the code weekly. Dependabot keeps npm packages, GitHub Actions and the Docker base image up to date.
+- Workflows run with read-only tokens, and actions are pinned to commit SHAs.
+
+Found a vulnerability? Please report it privately, as described in [SECURITY.md](SECURITY.md).
 
 ## Protocol
 
@@ -131,7 +168,7 @@ Maps use [MapLibre](https://maplibre.org/) with free [OpenFreeMap](https://openf
 npm test
 ```
 
-19 tests cover severity and validation, diseases and their advice, geo blurring, risk scoring, radius-based delivery, rate limits, 24-hour expiry, background push delivery (language, radius, cooldown, expiry, dead tokens), a real WebSocket round trip against the relay, and the completeness of all six translations.
+27 tests cover severity and validation, diseases and their advice, geo blurring, risk scoring, radius-based delivery, rate limits, 24-hour expiry, background push delivery (language, radius, cooldown, expiry, dead tokens), a real WebSocket round trip against the relay, security limits (connection caps, flooding, malformed frames, spoofed IPs, id hijacking, teleporting, hostile relay messages, unsafe relay addresses), and the completeness of all six translations.
 
 ## Known limitations
 

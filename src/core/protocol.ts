@@ -195,11 +195,86 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   }
 }
 
+/**
+ * Strict parsing of what a relay sends. The relay address can be changed in
+ * Settings, so the app must not trust it: anything malformed, out of range or
+ * oversized is dropped instead of reaching the UI.
+ */
+export const MAX_NEARBY_MEMBERS = 1000;
+
 export function parseServerMessage(raw: string): ServerMessage | null {
+  if (raw.length > 256 * 1024) return null;
+  let m: any;
   try {
-    const m = JSON.parse(raw);
-    return m && typeof m.t === 'string' ? (m as ServerMessage) : null;
+    m = JSON.parse(raw);
   } catch {
     return null;
   }
+  if (!m || typeof m !== 'object') return null;
+  switch (m.t) {
+    case 'welcome':
+      return isNum(m.serverTime) ? { t: 'welcome', serverTime: m.serverTime } : null;
+    case 'nearby': {
+      if (!Array.isArray(m.members) || m.members.length > MAX_NEARBY_MEMBERS) return null;
+      const members: Member[] = [];
+      for (const x of m.members) {
+        if (!x || typeof x.id !== 'string' || !/^[a-f0-9]{1,32}$/.test(x.id) || !isLatLng(x)) return null;
+        if (x.severity !== undefined && !isSeverity(x.severity)) return null;
+        members.push({ id: x.id, lat: x.lat, lng: x.lng, ...(x.severity !== undefined ? { severity: x.severity } : {}) });
+      }
+      return { t: 'nearby', members };
+    }
+    case 'alert': {
+      const alert = parseAlert(m.alert);
+      return alert ? { t: 'alert', alert } : null;
+    }
+    case 'error':
+      return m.code === 'bad_message' || m.code === 'rate_limited' || m.code === 'not_ready' ? { t: 'error', code: m.code } : null;
+    default:
+      return null;
+  }
+}
+
+function isSeverity(x: unknown): x is number {
+  return Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 3;
+}
+
+function parseAlert(a: any): Alert | null {
+  if (!a || typeof a !== 'object') return null;
+  if (typeof a.id !== 'string' || !/^[a-f0-9]{1,32}$/.test(a.id)) return null;
+  if (a.kind !== 'alert' && a.kind !== 'clear') return null;
+  if (!Number.isInteger(a.symptoms) || a.symptoms < 0 || (a.symptoms & ~ALL_SYMPTOMS_MASK) !== 0) return null;
+  if (a.disease !== undefined && !diseaseInfo(a.disease)) return null;
+  if (!isSeverity(a.severity) || !isLatLng(a) || !isNum(a.createdAt)) return null;
+  // A report from the future, or older than the alert lifetime, is not shown.
+  if (a.createdAt > Date.now() + 5 * 60_000 || a.createdAt < Date.now() - ALERT_TTL_MS) return null;
+  return {
+    id: a.id,
+    kind: a.kind,
+    symptoms: a.symptoms,
+    ...(a.disease !== undefined ? { disease: a.disease } : {}),
+    severity: a.severity,
+    lat: a.lat,
+    lng: a.lng,
+    createdAt: a.createdAt,
+  };
+}
+
+/**
+ * Relay addresses must be encrypted (wss://). Plain ws:// is only allowed for
+ * a relay on this computer or the local network, for development.
+ */
+export function isSafeRelayUrl(url: string): boolean {
+  const m = /^(wss?):\/\/([^/:?#\s]+|\[[0-9a-fA-F:]+\])(:\d{1,5})?(\/[^\s]*)?$/.exec(url.trim());
+  if (!m) return false;
+  if (m[1] === 'wss') return true;
+  const host = m[2].toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '[::1]' ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  );
 }

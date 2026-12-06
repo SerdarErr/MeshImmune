@@ -9,7 +9,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "relay": "node server/main.ts",
-    "test": "node --test --test-concurrency=1 tests/core.test.ts tests/server.test.ts tests/i18n.test.ts",
+    "test": "node --test --test-concurrency=1 tests/core.test.ts tests/server.test.ts tests/i18n.test.ts tests/security.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -2,7 +2,7 @@
   "expo": {
     "name": "MeshImmune",
     "slug": "meshimmune",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "backgroundColor": "#F2F1F6",
@@ -11,6 +11,7 @@
       "supportsTablet": false
     },
     "android": {
+      "allowBackup": false,
       "package": "org.meshimmune.app",
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",

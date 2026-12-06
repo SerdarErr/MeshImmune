@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { RADIUS_CHOICES_KM } from '../core/protocol';
+import { isSafeRelayUrl, RADIUS_CHOICES_KM } from '../core/protocol';
 import { LANGUAGES } from '../i18n';
 import { useApp } from '../state/AppContext';
 import { Button } from '../ui/Button';
@@ -13,7 +13,7 @@ export function SettingsScreen() {
   const { t } = app;
   const insets = useSafeAreaInsets();
   const [url, setUrl] = useState(app.serverUrl);
-  const urlValid = /^wss?:\/\/\S+$/.test(url.trim());
+  const urlValid = isSafeRelayUrl(url.trim());
 
   return (
     <ScrollView style={styles.root} contentContainerStyle={[styles.wrap, { paddingTop: insets.top + space(6) }]} keyboardShouldPersistTaps="handled">

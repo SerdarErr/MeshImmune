@@ -82,6 +82,7 @@ export class ExpoPusher implements Pusher {
             accept: 'application/json',
             ...(this.accessToken ? { authorization: `Bearer ${this.accessToken}` } : {}),
           },
+          signal: AbortSignal.timeout(10_000),
           body: JSON.stringify(
             chunk.map((m) => ({ ...m, sound: 'default', priority: 'high', channelId: 'alerts' })),
           ),

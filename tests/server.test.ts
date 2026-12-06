@@ -36,7 +36,7 @@ test('alerts reach members inside their radius only', () => {
 });
 
 test('positions are blurred and nearby lists respect the radius', () => {
-  const relay = new Relay();
+  const relay = new Relay({ minPosIntervalMs: 0 });
   const a = client();
   const b = client('2.2.2.2');
   const exact = offset(home, 0.5, 10);
