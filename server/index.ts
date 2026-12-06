@@ -1,5 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { Relay } from './relay.ts';
+import { Hub, type HubOptions } from './hub.ts';
 import { acceptUpgrade, clientIp } from './ws.ts';
 
 /**
@@ -12,15 +13,9 @@ import { acceptUpgrade, clientIp } from './ws.ts';
  * WS    /ws          -> MeshImmune protocol (see src/core/protocol.ts)
  */
 
-export interface ServerOptions {
+export interface ServerOptions extends HubOptions {
   /** Proxies allowed to set X-Forwarded-For (0 = trust nobody). */
   trustProxyHops?: number;
-  maxConnections?: number;
-  maxConnectionsPerIp?: number;
-  /** Messages a connection may send per 10 seconds before it is cut off. */
-  maxMessagesPer10s?: number;
-  /** A connection must say hello within this time. */
-  helloTimeoutMs?: number;
 }
 
 const SECURITY_HEADERS = {
@@ -36,17 +31,14 @@ function reply(res: ServerResponse, status: number, type: string, body: string) 
   res.end(body);
 }
 
+/** A bare HTTP response for refusing a WebSocket upgrade on the raw socket. */
+function httpStatus(status: string, ...headers: string[]): string {
+  return [`HTTP/1.1 ${status}`, ...headers, '', ''].join(String.fromCharCode(13, 10));
+}
+
 export function startServer(port: number, relay = new Relay(), options: ServerOptions = {}) {
-  const o = {
-    trustProxyHops: 0,
-    maxConnections: 20_000,
-    maxConnectionsPerIp: 30,
-    maxMessagesPer10s: 40,
-    helloTimeoutMs: 15_000,
-    ...options,
-  };
-  const perIp = new Map<string, number>();
-  let open = 0;
+  const trustProxyHops = options.trustProxyHops ?? 0;
+  const hub = new Hub(relay, options);
 
   const server = createServer((req, res) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return reply(res, 405, 'text/plain; charset=utf-8', 'Method not allowed\n');
@@ -67,41 +59,14 @@ export function startServer(port: number, relay = new Relay(), options: ServerOp
   server.maxHeadersCount = 50;
 
   server.on('upgrade', (req, socket) => {
-    const ip = clientIp(req, o.trustProxyHops);
-    if (req.url !== '/ws' && !req.url?.startsWith('/ws?')) return socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
-    if (open >= o.maxConnections || (perIp.get(ip) ?? 0) >= o.maxConnectionsPerIp) {
-      return socket.end('HTTP/1.1 503 Service Unavailable\r\nRetry-After: 30\r\n\r\n');
-    }
-    const ws = acceptUpgrade(req, socket, { trustProxyHops: o.trustProxyHops });
+    const ip = clientIp(req, trustProxyHops);
+    if (req.url !== '/ws' && !req.url?.startsWith('/ws?')) return socket.end(httpStatus('404 Not Found'));
+    if (!hub.canAdmit(ip)) return socket.end(httpStatus('503 Service Unavailable', 'Retry-After: 30'));
+    const ws = acceptUpgrade(req, socket, { trustProxyHops });
     if (!ws) return;
-    open++;
-    perIp.set(ip, (perIp.get(ip) ?? 0) + 1);
-
-    const conn = { ip: ws.ip, send: (t: string) => ws.send(t) };
-    let windowStart = Date.now();
-    let count = 0;
-    const helloTimer = setTimeout(() => {
-      if (!relay.isMember(conn)) ws.close(1008);
-    }, o.helloTimeoutMs);
-    helloTimer.unref?.();
-
-    ws.onMessage = (text) => {
-      const now = Date.now();
-      if (now - windowStart > 10_000) {
-        windowStart = now;
-        count = 0;
-      }
-      if (++count > o.maxMessagesPer10s) return ws.close(1008);
-      relay.handle(conn, text);
-    };
-    ws.onClose = () => {
-      clearTimeout(helloTimer);
-      open--;
-      const n = (perIp.get(ip) ?? 1) - 1;
-      if (n > 0) perIp.set(ip, n);
-      else perIp.delete(ip);
-      relay.disconnect(conn);
-    };
+    const session = hub.admit(ip, ws)!;
+    ws.onMessage = (text) => session.message(text);
+    ws.onClose = () => session.closed();
   });
 
   const timer = setInterval(() => relay.tick(), 10_000);

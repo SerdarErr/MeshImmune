@@ -1,0 +1,24 @@
+# MeshImmune relay on Cloudflare Workers (free plan, no card needed).
+# One Durable Object holds the whole relay in memory, exactly like the Node server.
+# Deployed by .github/workflows/cloudflare.yml; see docs/RELEASING.md.
+name = "meshimmune-relay"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "RelayRoom"
+
+# The free plan only offers SQLite-backed Durable Objects. The relay stores nothing in it.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom"]
+
+[vars]
+# "off" disables background push notifications. EXPO_ACCESS_TOKEN can be added as a secret.
+PUSH = "on"
+
+# No request logs: they would contain IP addresses.
+[observability]
+enabled = false

@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { distanceKm, snapToGrid } from '../src/core/geo.ts';
 import {
   ALERT_TTL_MS,
@@ -60,6 +59,11 @@ export interface RelayOptions {
   minPosIntervalMs?: number;
   /** Large position jumps allowed per connection before further jumps are ignored. */
   maxJumps?: number;
+}
+
+/** Web Crypto works in Node and on Cloudflare alike. */
+function randomHex(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** Faster than this between two updates counts as a jump, not as travel. */
@@ -214,7 +218,7 @@ export class Relay {
     this.reportsByIp.set(conn.ip, [...ipTimes, now]);
 
     const alert: Alert = {
-      id: randomBytes(8).toString('hex'),
+      id: randomHex(8),
       kind: msg.kind,
       symptoms: msg.symptoms,
       ...(msg.disease ? { disease: msg.disease } : {}),
