@@ -1,0 +1,53 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Builds for the simulator and compiles for real devices without signing.
+    # Signed App Store builds go through the "Store" workflow (EAS), which manages Apple certificates.
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      EXPO_PUBLIC_RELAY_URL: ${{ vars.RELAY_URL }}
+      EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - name: Generate the native iOS project
+        run: npx expo prebuild --platform ios --clean
+      - name: Build for the iOS Simulator
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/MeshImmune.xcworkspace -scheme MeshImmune -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tail -n 60
+          cd build/Build/Products/Release-iphonesimulator && zip -qry "$GITHUB_WORKSPACE/MeshImmune-simulator.zip" MeshImmune.app
+      - name: Compile for devices (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace ios/MeshImmune.xcworkspace -scheme MeshImmune -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO | tail -n 60
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator
+          path: MeshImmune-simulator.zip
+          retention-days: 30
