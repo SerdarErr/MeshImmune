@@ -8,7 +8,7 @@ import { acceptUpgrade } from './ws.ts';
  *   node server/main.ts             (Node 22.18+ / 24, no npm install needed)
  *   PORT=8080 node server/main.ts
  *
- * HTTP  GET /health  -> {"ok":true,"online":N,"alerts":N}
+ * HTTP  GET /health  -> {"ok":true,"online":N,"alerts":N,"push":N}
  * WS    /ws          -> MeshImmune protocol (see src/core/protocol.ts)
  */
 
@@ -16,7 +16,7 @@ export function startServer(port: number, relay = new Relay()) {
   const server = createServer((req, res) => {
     if (req.url === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, online: relay.onlineCount, alerts: relay.alertCount }));
+      res.end(JSON.stringify({ ok: true, online: relay.onlineCount, alerts: relay.alertCount, push: relay.subscriptionCount }));
       return;
     }
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });

@@ -15,5 +15,7 @@ export interface Network {
   update(pos: LatLng, radiusKm: number): void;
   /** Returns false when the report could not be sent (offline). */
   report(kind: AlertKind, symptoms: number, disease?: DiseaseKey): boolean;
+  /** Ask the relay to push alerts to this phone while the app is closed (null stops it). */
+  setPush(token: string | null, lang: string): void;
   stop(): void;
 }

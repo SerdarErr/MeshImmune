@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Vibration } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Crypto from 'expo-crypto';
 import * as Location from 'expo-location';
@@ -17,6 +17,8 @@ import { formatDistance } from '../ui/format';
 /** Used when location is off and in the demo, so the map has somewhere to look. */
 const FALLBACK_POSITION: LatLng = { lat: 41.0369, lng: 28.985 };
 const DEFAULT_RELAY = process.env.EXPO_PUBLIC_RELAY_URL ?? '';
+/** Needed for Expo push tokens, see README "Background alerts". */
+const EAS_PROJECT_ID = process.env.EXPO_PUBLIC_EAS_PROJECT_ID ?? '';
 const KEYS = { settings: 'mi.settings.v2', alerts: 'mi.alerts.v2', lastReport: 'mi.lastReport.v2' };
 
 export interface StoredAlert {
@@ -30,7 +32,11 @@ interface Settings {
   radiusKm: number;
   serverUrl: string;
   demo: boolean;
+  backgroundAlerts: boolean;
 }
+
+/** on: the relay can wake this phone. denied: notifications are off. unavailable: demo or no push setup. */
+export type PushState = 'on' | 'off' | 'denied' | 'unavailable';
 
 export type ReportResult = 'ok' | 'limited' | 'offline';
 
@@ -42,6 +48,8 @@ interface AppState extends Settings {
   setRadius(km: number): void;
   setServerUrl(url: string): void;
   setDemo(on: boolean): void;
+  setBackgroundAlerts(on: boolean): void;
+  pushState: PushState;
   position: LatLng | null;
   locationOn: boolean;
   status: NetStatus;
@@ -56,6 +64,15 @@ interface AppState extends Settings {
 }
 
 const Ctx = createContext<AppState | null>(null);
+
+if (Platform.OS === 'android') {
+  // Background alerts are sent on this channel, so they can make a sound on a locked phone.
+  Notifications.setNotificationChannelAsync('alerts', {
+    name: 'Alerts',
+    importance: Notifications.AndroidImportance.HIGH,
+    vibrationPattern: [0, 350, 150, 350],
+  }).catch(() => undefined);
+}
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -81,7 +98,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     radiusKm: 3,
     serverUrl: DEFAULT_RELAY,
     demo: !DEFAULT_RELAY,
+    backgroundAlerts: true,
   });
+  const [pushState, setPushState] = useState<PushState>('unavailable');
   const [position, setPosition] = useState<LatLng | null>(null);
   const [locationOn, setLocationOn] = useState(false);
   const [status, setStatus] = useState<NetStatus>('connecting');
@@ -205,6 +224,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (position) net.current?.update(snapToGrid(position), settings.radiusKm);
   }, [position, settings.radiusKm]);
 
+  // Background alerts: hand the relay a push token, or take it back.
+  const pushLang = settings.lang ?? deviceLang();
+  useEffect(() => {
+    if (!started) return;
+    if (settings.demo || !settings.serverUrl) return setPushState('unavailable');
+    if (!settings.backgroundAlerts) {
+      net.current?.setPush(null, pushLang);
+      return setPushState('off');
+    }
+    let cancelled = false;
+    (async () => {
+      const perm = await Notifications.getPermissionsAsync();
+      if (!perm.granted) return 'denied' as const;
+      if (!EAS_PROJECT_ID) return 'unavailable' as const;
+      const { data } = await Notifications.getExpoPushTokenAsync({ projectId: EAS_PROJECT_ID });
+      if (!cancelled) net.current?.setPush(data, pushLang);
+      return 'on' as const;
+    })()
+      .then((state) => !cancelled && setPushState(state))
+      .catch(() => !cancelled && setPushState('unavailable'));
+    return () => {
+      cancelled = true;
+    };
+  }, [started, settings.demo, settings.serverUrl, settings.backgroundAlerts, pushLang]);
+
   const report = useCallback(
     async (kind: AlertKind, symptoms: number, disease?: DiseaseKey): Promise<ReportResult> => {
       if (Date.now() - lastReport < REPORT_COOLDOWN_MS) return 'limited';
@@ -232,6 +276,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setRadius: (radiusKm) => setSettings((s) => ({ ...s, radiusKm })),
     setServerUrl: (serverUrl) => setSettings((s) => ({ ...s, serverUrl: serverUrl.trim() })),
     setDemo: (demo) => setSettings((s) => ({ ...s, demo })),
+    setBackgroundAlerts: (backgroundAlerts) => setSettings((s) => ({ ...s, backgroundAlerts })),
+    pushState,
     position,
     locationOn,
     status,

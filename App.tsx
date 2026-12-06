@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
+import * as Notifications from 'expo-notifications';
 import { useFonts } from 'expo-font';
 import {
   BricolageGrotesque_500Medium,
@@ -41,6 +42,12 @@ function Root() {
   useEffect(() => {
     if (tab === 'alerts') setSeenAlerts(alerts.length);
   }, [tab, alerts.length]);
+
+  // Opening the app from an alert notification goes straight to the alert list.
+  const opened = Notifications.useLastNotificationResponse();
+  useEffect(() => {
+    if (opened) setTab('alerts');
+  }, [opened]);
 
   if (!ready) return null;
   if (!onboarded) return <OnboardingScreen />;

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Relay, type Conn } from '../server/relay.ts';
 import { startServer } from '../server/index.ts';
+import type { PushMessage, Pusher } from '../server/push.ts';
 import { offset } from '../src/core/geo.ts';
 import { PROTOCOL_VERSION, symptomsToMask, type ServerMessage } from '../src/core/protocol.ts';
 
@@ -149,4 +150,94 @@ test('a named disease travels with the alert and sets its minimum severity', () 
   const got = b.of('alert')[0].alert;
   assert.equal(got.disease, 'meningitis');
   assert.equal(got.severity, 3);
+});
+
+const TOKEN_A = 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]';
+const TOKEN_B = 'ExponentPushToken[bbbbbbbbbbbbbbbbbbbbbb]';
+
+function fakePusher(gone: string[] = []) {
+  const sent: PushMessage[] = [];
+  const pusher: Pusher = {
+    send: async (messages) => {
+      sent.push(...messages);
+      return messages.map((m) => ({ to: m.to, gone: gone.includes(m.to) }));
+    },
+  };
+  return { pusher, sent };
+}
+const push = (token: string | null, lang = 'en') => JSON.stringify({ t: 'push', token, lang });
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('phones with the app closed get a push in their language, connected ones do not', async () => {
+  let now = 1_000_000;
+  const { pusher, sent } = fakePusher();
+  const relay = new Relay({ now: () => now, pusher });
+  const sleeper = client('2.2.2.2');
+  relay.handle(sleeper.conn, hello('bbbbbbbb', offset(home, 1, 0)));
+  relay.handle(sleeper.conn, push(TOKEN_B, 'tr'));
+  relay.disconnect(sleeper.conn);
+
+  const awake = client('3.3.3.3');
+  relay.handle(awake.conn, hello('cccccccc', offset(home, 1, 90)));
+  relay.handle(awake.conn, push(TOKEN_A));
+
+  const sick = client('1.1.1.1');
+  relay.handle(sick.conn, hello('aaaaaaaa'));
+  relay.handle(sick.conn, JSON.stringify({ t: 'report', kind: 'alert', symptoms: symptomsToMask(['fever', 'breath']) }));
+  await flush();
+
+  assert.equal(sent.length, 1, 'only the disconnected phone is pushed');
+  assert.equal(sent[0].to, TOKEN_B);
+  assert.ok(sent[0].title.length > 0);
+  assert.ok(sent[0].body.includes('Ateş'), 'text is in the phone language');
+  assert.equal(awake.of('alert').length, 1, 'the connected phone gets it over the socket');
+});
+
+test('pushes respect the radius, low risk, cooldown, unsubscribe and dead tokens', async () => {
+  let now = 5_000_000;
+  const { pusher, sent } = fakePusher([TOKEN_A]);
+  const relay = new Relay({ now: () => now, pusher });
+  const far = client('2.2.2.2');
+  relay.handle(far.conn, hello('bbbbbbbb', offset(home, 8, 0), 3));
+  relay.handle(far.conn, push(TOKEN_B));
+  relay.disconnect(far.conn);
+  const near = client('3.3.3.3');
+  relay.handle(near.conn, hello('cccccccc', offset(home, 2, 0)));
+  relay.handle(near.conn, push(TOKEN_A));
+  relay.disconnect(near.conn);
+
+  const report = (ip: string, id: string, symptoms: string[]) => {
+    const c = client(ip);
+    relay.handle(c.conn, hello(id));
+    relay.handle(c.conn, JSON.stringify({ t: 'report', kind: 'alert', symptoms: symptomsToMask(symptoms) }));
+  };
+  report('1.1.1.1', 'aaaaaaaa', ['headache']);
+  await flush();
+  assert.equal(sent.length, 0, 'a low risk report wakes nobody');
+
+  report('1.1.1.2', 'dddddddd', ['fever', 'breath']);
+  await flush();
+  assert.deepEqual(sent.map((m) => m.to), [TOKEN_A], 'out of radius is not pushed');
+  assert.equal(relay.subscriptionCount, 1, 'a token the push service rejects is forgotten');
+
+  const again = client('3.3.3.3');
+  relay.handle(again.conn, hello('eeeeeeee', offset(home, 0.5, 0)));
+  relay.handle(again.conn, push(TOKEN_A));
+  relay.handle(again.conn, push(null));
+  relay.disconnect(again.conn);
+  assert.equal(relay.subscriptionCount, 1, 'turning background alerts off removes the subscription');
+
+  now += 8 * 24 * 60 * 60_000;
+  relay.tick();
+  assert.equal(relay.subscriptionCount, 0, 'subscriptions expire after a week away');
+});
+
+test('push messages are validated', () => {
+  const relay = new Relay();
+  const a = client();
+  relay.handle(a.conn, hello('aaaaaaaa'));
+  relay.handle(a.conn, push('not-a-token'));
+  relay.handle(a.conn, push(TOKEN_A, 'english'));
+  assert.equal(a.of('error').filter((e) => e.code === 'bad_message').length, 2);
+  assert.equal(relay.subscriptionCount, 0);
 });

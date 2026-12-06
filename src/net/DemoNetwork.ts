@@ -93,6 +93,9 @@ export class DemoNetwork implements Network {
     return true;
   }
 
+  /** The simulation runs on the phone, so there is nothing to wake up. */
+  setPush(): void {}
+
   stop(): void {
     this.timers.forEach(clearInterval);
     this.timers = [];

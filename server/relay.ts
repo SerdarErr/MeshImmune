@@ -3,6 +3,8 @@ import { distanceKm, snapToGrid } from '../src/core/geo.ts';
 import {
   ALERT_TTL_MS,
   parseClientMessage,
+  PUSH_COOLDOWN_MS,
+  PUSH_SUBSCRIPTION_TTL_MS,
   REPORT_COOLDOWN_MS,
   severityOf,
   type Alert,
@@ -10,6 +12,7 @@ import {
   type Member,
   type ServerMessage,
 } from '../src/core/protocol.ts';
+import { notificationFor, type PushMessage, type Pusher } from './push.ts';
 
 export interface Conn {
   send(text: string): void;
@@ -20,6 +23,18 @@ interface MemberState {
   id: string;
   pos: LatLng;
   radiusKm: number;
+  pushToken?: string;
+}
+
+/** A phone that asked to be woken up for alerts while the app is closed. */
+interface Subscription {
+  lang: string;
+  pos: LatLng;
+  radiusKm: number;
+  ip: string;
+  /** Last time the phone was connected; the subscription expires a week after. */
+  seenAt: number;
+  lastPushAt: number;
 }
 
 export interface RelayOptions {
@@ -29,6 +44,10 @@ export interface RelayOptions {
   /** Reports allowed per IP per cooldown window (several people can share one IP). */
   reportsPerIp?: number;
   maxNearby?: number;
+  /** Sends background alerts. Without one, alerts only reach phones that are connected. */
+  pusher?: Pusher | null;
+  /** Push subscriptions kept per IP, to stop one client from filling memory. */
+  subscriptionsPerIp?: number;
 }
 
 /**
@@ -42,10 +61,23 @@ export class Relay {
   private readonly reportsByIp = new Map<string, number[]>();
   /** Latest severity reported by a member id, for colouring the map. */
   private readonly activeSeverity = new Map<string, { severity: number; at: number }>();
+  private readonly subscriptions = new Map<string, Subscription>();
   private readonly o: Required<RelayOptions>;
 
   constructor(options: RelayOptions = {}) {
-    this.o = { now: Date.now, gridMeters: 200, reportsPerIp: 4, maxNearby: 400, ...options };
+    this.o = {
+      now: Date.now,
+      gridMeters: 200,
+      reportsPerIp: 4,
+      maxNearby: 400,
+      pusher: null,
+      subscriptionsPerIp: 20,
+      ...options,
+    };
+  }
+
+  get subscriptionCount(): number {
+    return this.subscriptions.size;
   }
 
   get onlineCount(): number {
@@ -57,6 +89,9 @@ export class Relay {
   }
 
   disconnect(conn: Conn): void {
+    const me = this.members.get(conn);
+    const sub = me?.pushToken ? this.subscriptions.get(me.pushToken) : undefined;
+    if (sub) sub.seenAt = this.o.now();
     this.members.delete(conn);
   }
 
@@ -72,8 +107,10 @@ export class Relay {
         id: msg.t === 'hello' ? msg.id : prev!.id,
         pos: snapToGrid(msg.pos, this.o.gridMeters),
         radiusKm: msg.radiusKm,
+        ...(prev?.pushToken ? { pushToken: prev.pushToken } : {}),
       };
       this.members.set(conn, state);
+      this.touchSubscription(state, now);
       if (msg.t === 'hello') {
         this.send(conn, { t: 'welcome', serverTime: now });
         this.prune(now);
@@ -82,6 +119,31 @@ export class Relay {
         }
       }
       this.sendNearby(conn, state);
+      return;
+    }
+
+    if (msg.t === 'push') {
+      const me = this.members.get(conn);
+      if (!me) return this.send(conn, { t: 'error', code: 'not_ready' });
+      if (me.pushToken && me.pushToken !== msg.token) this.subscriptions.delete(me.pushToken);
+      if (msg.token === null) {
+        delete me.pushToken;
+        return;
+      }
+      const isNew = !this.subscriptions.has(msg.token);
+      if (isNew && this.subscriptionsFromIp(conn.ip) >= this.o.subscriptionsPerIp) {
+        return this.send(conn, { t: 'error', code: 'rate_limited' });
+      }
+      me.pushToken = msg.token;
+      const old = this.subscriptions.get(msg.token);
+      this.subscriptions.set(msg.token, {
+        lang: msg.lang,
+        pos: me.pos,
+        radiusKm: me.radiusKm,
+        ip: conn.ip,
+        seenAt: now,
+        lastPushAt: old?.lastPushAt ?? -Infinity,
+      });
       return;
     }
 
@@ -114,6 +176,47 @@ export class Relay {
       if (other === conn) continue;
       if (distanceKm(state.pos, alert) <= state.radiusKm) this.send(other, { t: 'alert', alert });
     }
+    this.pushAlert(alert, me.pushToken, now);
+  }
+
+  /** Wakes up phones that are not connected right now but asked for background alerts. */
+  private pushAlert(alert: Alert, reporterToken: string | undefined, now: number): void {
+    const pusher = this.o.pusher;
+    if (!pusher || alert.kind !== 'alert') return;
+    const online = new Set<string>();
+    for (const m of this.members.values()) if (m.pushToken) online.add(m.pushToken);
+
+    const messages: PushMessage[] = [];
+    for (const [token, sub] of this.subscriptions) {
+      if (token === reporterToken || online.has(token)) continue;
+      if (now - sub.lastPushAt < PUSH_COOLDOWN_MS) continue;
+      if (distanceKm(sub.pos, alert) > sub.radiusKm) continue;
+      const note = notificationFor(alert, sub.pos, sub.lang, now);
+      if (!note) continue;
+      sub.lastPushAt = now;
+      messages.push({ to: token, ...note });
+    }
+    if (!messages.length) return;
+    pusher
+      .send(messages)
+      .then((results) => {
+        for (const r of results) if (r.gone) this.subscriptions.delete(r.to);
+      })
+      .catch(() => undefined);
+  }
+
+  private touchSubscription(me: MemberState, now: number): void {
+    const sub = me.pushToken ? this.subscriptions.get(me.pushToken) : undefined;
+    if (!sub) return;
+    sub.pos = me.pos;
+    sub.radiusKm = me.radiusKm;
+    sub.seenAt = now;
+  }
+
+  private subscriptionsFromIp(ip: string): number {
+    let n = 0;
+    for (const sub of this.subscriptions.values()) if (sub.ip === ip) n++;
+    return n;
   }
 
   /** Periodic housekeeping: drop expired data and refresh everyone's member list. */
@@ -127,6 +230,11 @@ export class Relay {
     this.alerts = this.alerts.filter((a) => now - a.createdAt < ALERT_TTL_MS);
     for (const [id, v] of this.activeSeverity) if (now - v.at >= ALERT_TTL_MS) this.activeSeverity.delete(id);
     for (const [id, t] of this.lastReportById) if (now - t >= REPORT_COOLDOWN_MS) this.lastReportById.delete(id);
+    const online = new Set<string>();
+    for (const m of this.members.values()) if (m.pushToken) online.add(m.pushToken);
+    for (const [token, sub] of this.subscriptions) {
+      if (!online.has(token) && now - sub.seenAt >= PUSH_SUBSCRIPTION_TTL_MS) this.subscriptions.delete(token);
+    }
     for (const [ip, times] of this.reportsByIp) {
       const keep = times.filter((t) => now - t < REPORT_COOLDOWN_MS);
       if (keep.length) this.reportsByIp.set(ip, keep);

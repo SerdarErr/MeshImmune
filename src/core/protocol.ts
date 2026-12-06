@@ -11,6 +11,12 @@ export const MAX_RADIUS_KM = 25;
 export const RADIUS_CHOICES_KM = [1, 3, 10, 25] as const;
 /** Minimum gap between two reports from the same person. */
 export const REPORT_COOLDOWN_MS = 30 * 60 * 1000;
+/** A phone that has not connected for this long stops getting background alerts. */
+export const PUSH_SUBSCRIPTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** At most one background alert per phone in this window, so a busy area does not spam. */
+export const PUSH_COOLDOWN_MS = 10 * 60 * 1000;
+/** Expo push tokens look like ExponentPushToken[xxxxxxxx]. */
+export const PUSH_TOKEN_RE = /^Expo(nent)?PushToken\[[A-Za-z0-9_-]{10,100}\]$/;
 
 export interface LatLng {
   lat: number;
@@ -110,7 +116,9 @@ export interface Member {
 export type ClientMessage =
   | { t: 'hello'; v: number; id: string; pos: LatLng; radiusKm: number }
   | { t: 'pos'; pos: LatLng; radiusKm: number }
-  | { t: 'report'; kind: AlertKind; symptoms: number; disease?: DiseaseKey };
+  | { t: 'report'; kind: AlertKind; symptoms: number; disease?: DiseaseKey }
+  /** Background alerts: a push token to reach this phone while the app is closed, or null to stop. */
+  | { t: 'push'; token: string | null; lang: string };
 
 export type ServerMessage =
   | { t: 'welcome'; serverTime: number }
@@ -178,6 +186,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
       if (m.kind === 'clear') return { t: 'report', kind: 'clear', symptoms: 0 };
       if (m.symptoms === 0 && m.disease === undefined) return null;
       return { t: 'report', kind: 'alert', symptoms: m.symptoms, ...(m.disease ? { disease: m.disease } : {}) };
+    case 'push':
+      if (m.token !== null && (typeof m.token !== 'string' || !PUSH_TOKEN_RE.test(m.token))) return null;
+      if (typeof m.lang !== 'string' || !/^[a-z]{2}$/.test(m.lang)) return null;
+      return { t: 'push', token: m.token, lang: m.lang };
     default:
       return null;
   }

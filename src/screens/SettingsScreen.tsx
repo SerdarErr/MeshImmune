@@ -79,6 +79,26 @@ export function SettingsScreen() {
             <Button label={t('common.save')} disabled={!urlValid || url.trim() === app.serverUrl} onPress={() => app.setServerUrl(url)} />
           </View>
         )}
+        <View style={styles.row}>
+          <View style={styles.rowText}>
+            <Text style={styles.rowTitle}>{t('settings.background')}</Text>
+            <Text style={styles.hint}>
+              {app.pushState === 'denied'
+                ? t('settings.backgroundDenied')
+                : app.pushState === 'unavailable'
+                  ? t('settings.backgroundUnavailable')
+                  : t('settings.backgroundHint')}
+            </Text>
+          </View>
+          <Switch
+            value={app.backgroundAlerts && app.pushState !== 'unavailable'}
+            disabled={app.pushState === 'unavailable'}
+            onValueChange={app.setBackgroundAlerts}
+            trackColor={{ true: colors.hema, false: colors.line }}
+            thumbColor={colors.white}
+            accessibilityLabel={t('settings.background')}
+          />
+        </View>
       </Section>
 
       <Section title={t('settings.privacy')}>

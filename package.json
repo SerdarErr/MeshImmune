@@ -1,6 +1,6 @@
 {
   "name": "meshimmune",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Privacy-first outbreak early warning: phones warn people nearby, within seconds, when someone reports symptoms.",
   "license": "MIT",
   "main": "index.ts",

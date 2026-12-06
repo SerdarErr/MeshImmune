@@ -11,6 +11,7 @@ export class RelayClient implements Network {
   private stopped = true;
   private retryMs = 1000;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private push: { token: string | null; lang: string } | null = null;
 
   constructor(private readonly url: string) {}
 
@@ -40,7 +41,10 @@ export class RelayClient implements Network {
     ws.onmessage = (e) => {
       const msg = parseServerMessage(String(e.data));
       if (!msg || !this.h) return;
-      if (msg.t === 'welcome') this.h.onStatus('online');
+      if (msg.t === 'welcome') {
+        this.h.onStatus('online');
+        if (this.push) this.send({ t: 'push', ...this.push });
+      }
       else if (msg.t === 'nearby') this.h.onNearby(msg.members);
       else if (msg.t === 'alert') this.h.onAlert(msg.alert);
       else if (msg.t === 'error' && msg.code === 'rate_limited') this.h.onRateLimited();
@@ -78,6 +82,11 @@ export class RelayClient implements Network {
 
   report(kind: AlertKind, symptoms: number, disease?: DiseaseKey): boolean {
     return this.send({ t: 'report', kind, symptoms, ...(disease ? { disease } : {}) });
+  }
+
+  setPush(token: string | null, lang: string): void {
+    this.push = { token, lang };
+    this.send({ t: 'push', token, lang });
   }
 
   stop(): void {
